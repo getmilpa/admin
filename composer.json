@@ -71,7 +71,10 @@
             "capability": {
                 "id": "admin",
                 "title": "The admin panel — where a human leaves the house ready for the agent",
-                "unlocks": [],
+                "unlocks": [
+                    "php bin/coa panel",
+                    "php bin/coa panel --json"
+                ],
                 "provides": [
                     "admin-panel"
                 ],
@@ -82,7 +85,7 @@
                     "milpa.admin",
                     "capabilities:enable"
                 ],
-                "briefing": "This app serves an administration panel at /milpa/admin (loopback-only until the app declares its own gate). Every plugin that implements Milpa\\Admin\\Section\\AdminSectionProvider gets a section in it — one component, or a whole declared view (a tree of its own components, their renderers and their client files) the panel mounts inline with ONE runtime for the page and one live endpoint at POST /milpa/admin/live behind the same gate; the panel lists the booted plugins, every route they declared, what the app declared about the panel itself (Settings — every admin.* key with its source, and the gate in effect), every backing service they need (with a compose file at {route}/stack/compose.yml), and — read-only, nothing runs — the ledgers the agent writes (Dev tools: sessions with state and real token cost, one session's timeline at ?session=<id>, debt signals by kind, evidence, and the log the app declares under admin.log). The same sections are also readable from the terminal: `php bin/coa panel` opens them as a navigable dashboard and `php bin/coa panel --json` prints every section and its state for a program — one declaration, both surfaces."
+                "briefing": "Admin panel (milpa/admin) serves /milpa/admin (loopback-only unless gated) and CLI php bin/coa panel [--json]. To add a section, implement Milpa\\Admin\\Section\\AdminSectionProvider::adminSections(): array returning list<Milpa\\Admin\\Section\\AdminSection>: new AdminSection(id: '<name>', title: '...', component: '<name>', props: [...], order: 60) or AdminSection::ofView(id: '<name>', title: '...', view: $view, order: 60) (built-in sections occupy order 10..40; prop 'query' is reserved; custom components require both definition and renderer)."
             }
         }
     },
