@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.38.1](https://github.com/getmilpa/admin/compare/v0.38.0...v0.38.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **manifest:** upgrade capability briefing, contracts, and metadata ([#133](https://github.com/getmilpa/admin/issues/133)) ([2f88705](https://github.com/getmilpa/admin/commit/2f8870578e3dae1a801a02e8b689995ee9a97dc0))
+
 ## [0.38.0](https://github.com/getmilpa/admin/compare/v0.37.1...v0.38.0) (2026-12-14)
 
 
