@@ -78,6 +78,9 @@
                 "provides": [
                     "admin-panel"
                 ],
+                "contracts": {
+                    "admin-panel": "Milpa\\Admin\\AdminPlugin"
+                },
                 "plugins": [
                     "Milpa\\Admin\\AdminPlugin"
                 ],
