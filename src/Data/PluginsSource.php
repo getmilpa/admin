@@ -30,6 +30,13 @@ use Milpa\Runtime\Kernel;
  * — the panel degrades to "declared only" — and the metadata comes from each class's own
  * `#[PluginMetadata]`, never from a second list. Capabilities come from `milpa/app-runtime` when it is
  * installed, and are simply absent when it is not.
+ *
+ * @phpstan-type CapabilitySnapshot array{
+ *     installed: list<array<string, mixed>>, available: list<array<string, mixed>>,
+ *     source: string, complete: bool, verified: bool, index_source?: string, registry?: string,
+ *     derived_at?: string, age_seconds?: int, fallback_reason?: string, grow?: string,
+ *     key_id?: string, signature?: array<string, string>
+ * }
  */
 final class PluginsSource
 {
@@ -40,7 +47,7 @@ final class PluginsSource
     /**
      * The plugins table plus, when available, the capability catalogue.
      *
-     * @return array{registry: bool, installable: bool, plugins: list<array{name: string, version: string, type: string, enabled: bool, source: string, class: string|null}>, capabilities: array{installed: list<array<string, mixed>>, available: list<array<string, mixed>>, source: string}|null}
+     * @return array{registry: bool, installable: bool, plugins: list<array{name: string, version: string, type: string, enabled: bool, source: string, class: string|null}>, capabilities: CapabilitySnapshot|null}
      */
     public function snapshot(): array
     {
@@ -126,11 +133,10 @@ final class PluginsSource
     }
 
     /**
-     * The capability catalogue of `milpa/app-runtime`, when that package is installed.
+     * Take trust only from the runtime. Older answers may describe a complete
+     * index without making any statement about its signature.
      *
-     * @codeCoverageIgnore — exercised on cattle; the panel's own suite runs without app-runtime
-     *
-     * @return array{installed: list<array<string, mixed>>, available: list<array<string, mixed>>, source: string}|null
+     * @return CapabilitySnapshot|null
      */
     private function capabilities(): ?array
     {
@@ -145,10 +151,44 @@ final class PluginsSource
             return null;
         }
 
+        $verified = ($answer['verified'] ?? null) === true;
+
         return [
-            'installed' => \is_array($answer['installed'] ?? null) ? array_values($answer['installed']) : [],
-            'available' => \is_array($answer['available'] ?? null) ? array_values($answer['available']) : [],
+            'installed' => self::entries($answer['installed'] ?? null),
+            'available' => self::entries($answer['available'] ?? null),
             'source' => \is_string($answer['source'] ?? null) ? $answer['source'] : '',
-        ];
+            'complete' => ($answer['complete'] ?? null) === true,
+            'verified' => $verified,
+        ] + self::metadataFields($answer, $verified);
+    }
+
+    /**
+     * @param array<string, mixed> $answer
+     *
+     * @return array<string, mixed>
+     */
+    private static function metadataFields(array $answer, bool $verified): array
+    {
+        $fields = array_intersect_key(array_filter($answer, 'is_string'), array_flip([
+            'index_source', 'registry', 'derived_at', 'fallback_reason', 'grow', ...($verified ? ['key_id'] : []),
+        ]));
+        if (\is_int($answer['age_seconds'] ?? null)) {
+            $fields['age_seconds'] = $answer['age_seconds'];
+        }
+        if ($verified && \is_array($answer['signature'] ?? null)) {
+            $fields['signature'] = array_filter($answer['signature'], 'is_string');
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Keep the runtime's per-package provenance and evidence with each entry.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function entries(mixed $items): array
+    {
+        return \is_array($items) ? array_values(array_filter($items, 'is_array')) : [];
     }
 }

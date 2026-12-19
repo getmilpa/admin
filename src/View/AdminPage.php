@@ -252,13 +252,30 @@ final class AdminPage
         .milpa-admin .admin-section{display:grid;gap:var(--space-4);min-width:0;padding:0}
         .milpa-admin :is(h1,h2,h3,h4)>.mui-badge{vertical-align:middle;margin-inline-start:var(--space-1)}
         .milpa-admin .admin-notice{margin:0}
+        .milpa-admin .admin-marketplace{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:var(--space-3);container-type:inline-size}
+        .milpa-admin .admin-marketplace [hidden]{display:none}
+        .milpa-admin .admin-marketplace__status{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2) var(--space-4);overflow-wrap:anywhere}
+        .milpa-admin .admin-marketplace__status span{font-size:var(--text-sm)}
+        .milpa-admin .admin-marketplace__filters{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:end}
+        .milpa-admin .admin-marketplace__filters label{display:grid;flex:1 1 10rem;min-width:0;gap:var(--space-1);font-size:var(--text-sm)}
+        .milpa-admin .admin-marketplace__filters label:first-of-type{flex:2 1 14rem}
+        .milpa-admin .admin-marketplace__filters :is(input,select){min-width:0;max-width:100%;width:100%}
+        .milpa-admin .admin-marketplace__dialog{box-sizing:border-box;background:var(--surface-raised);color:var(--text);border:var(--border-width) var(--border-style) var(--border-strong);border-radius:var(--radius-base);margin:auto;padding:var(--space-5);width:min(32rem,90vw);overflow-wrap:anywhere}
+        .milpa-admin .admin-marketplace__dialog::backdrop{background:color-mix(in oklab,var(--bg) 75%,transparent)}
+        .milpa-admin .admin-marketplace__dialog form{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4);min-width:0}
+        .milpa-admin .admin-marketplace__dialog p{margin:0}
+        .milpa-admin .admin-marketplace__dialog form div{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:var(--space-2)}
+        .milpa-admin .admin-marketplace .mui-kbd{box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+        .milpa-admin :is(.admin-capabilities__kind,.admin-capabilities__details){display:block;color:var(--text-secondary);font-size:var(--text-xs);margin-block-start:var(--space-1);overflow-wrap:anywhere}
+        .milpa-admin .admin-capabilities__evidence{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2);padding-block-start:var(--space-2)}
+        .milpa-admin .admin-capabilities__evidence code{min-width:0;padding:var(--space-1);background:var(--bg);border-radius:var(--radius-xs)}
         .milpa-admin .admin-capabilities__form{margin:0}
         .milpa-admin .admin-capabilities{table-layout:auto}
         .milpa-admin .admin-capabilities__group th{background:var(--bg);color:var(--text-muted);font-family:var(--font-mono);font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.06em;font-weight:var(--weight-regular);padding-block:var(--space-2);text-align:start}
         .milpa-admin .admin-capabilities__count{color:var(--accent-text);margin-inline-start:var(--space-2)}
         .milpa-admin .admin-capabilities__note{margin-inline-start:var(--space-2);text-transform:none;letter-spacing:0}
         .milpa-admin .admin-capabilities__name{white-space:nowrap}
-        .milpa-admin .admin-capabilities__what{color:var(--text-secondary);max-inline-size:72ch}
+        .milpa-admin .admin-capabilities__what{color:var(--text-secondary);max-inline-size:72ch;overflow-wrap:anywhere}
         .milpa-admin .admin-capabilities__unlocks{display:block;margin-block-start:var(--space-1);font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--text-muted)}
         /* THE ACT COLUMN IS FIXED, and that is the whole point: the commands are 45 characters and
            no two are the same length, so inline they put every button on a different x. */
@@ -266,6 +283,17 @@ final class AdminPage
         .milpa-admin .admin-capabilities__done{font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--text-muted)}
         .milpa-admin .admin-capabilities tbody[data-state="installed"] td{color:var(--text-muted)}
         .milpa-admin .admin-enable-said{display:block;margin-block-start:var(--space-1);font-size:var(--text-2xs);color:var(--text-muted);white-space:normal}
+        @container (max-width:52rem){
+        .milpa-admin .admin-capabilities thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+        .milpa-admin .admin-capabilities,.milpa-admin .admin-capabilities :is(tbody,tr,th,td){display:block}
+        .milpa-admin .admin-capabilities tr[data-capability]{border-block-end:var(--border-width) var(--border-style) var(--border-subtle)}
+        .milpa-admin .admin-capabilities tr[data-capability][hidden]{display:none}
+        .milpa-admin .admin-capabilities td{border:0;padding-block:var(--space-2);max-inline-size:none;inline-size:auto}
+        .milpa-admin .admin-capabilities :is(.admin-capabilities__name,.admin-capabilities__act,button){white-space:normal;overflow-wrap:anywhere}
+        .milpa-admin .admin-capabilities button{max-width:100%;min-height:var(--space-10);height:auto;padding-block:var(--space-2)}
+        .milpa-admin .admin-capabilities__kind{display:inline;margin-inline-start:var(--space-2)}
+        .milpa-admin .admin-capabilities__act{text-align:start}
+        }
         .milpa-admin .admin-panel__header{padding-block:var(--space-4);border-bottom:var(--border-width) var(--border-style) var(--border-subtle)}
         .milpa-admin .admin-panel__title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
         .milpa-admin .admin-panel__body{display:grid;gap:var(--space-4);padding:var(--space-5)}
