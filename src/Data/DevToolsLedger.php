@@ -28,11 +28,12 @@ use Milpa\EventStore\Event;
 final class DevToolsLedger
 {
     /**
-     * Read the session streams for the overview and the timeline.
+     * For a timeline, retain only the requested stream. Every line still goes through validation
+     * so the unreadable count agrees with the overview, including faults on unrelated streams.
      *
      * @return array{streams: array<string, list<Event>>, unreadable: int}
      */
-    public static function read(string $path): array
+    public static function read(string $path, ?string $only = null): array
     {
         if (!is_file($path)) {
             return ['streams' => [], 'unreadable' => 0];
@@ -47,7 +48,7 @@ final class DevToolsLedger
                 throw new \RuntimeException(\sprintf('Unable to lock event store file: %s', $path));
             }
 
-            return self::streams($handle);
+            return self::streams($handle, $only);
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -59,7 +60,7 @@ final class DevToolsLedger
      *
      * @return array{streams: array<string, list<Event>>, unreadable: int}
      */
-    private static function streams($handle): array
+    private static function streams($handle, ?string $only): array
     {
         $streams = [];
         $unreadable = 0;
@@ -71,7 +72,7 @@ final class DevToolsLedger
             $event = self::decodeLine($line);
             if ($event === null) {
                 ++$unreadable;
-            } else {
+            } elseif ($only === null || $event->streamId === $only) {
                 $streams[$event->streamId][] = $event;
             }
         }
@@ -96,9 +97,24 @@ final class DevToolsLedger
                 return null;
             }
 
-            return Event::fromArray($row);
+            return self::forView($row);
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * The reducer and the projector ignore model input. Preserve the event itself for counts, order,
+     * dates and adjacency. Only the file view drops the body. No stored or injected event is changed.
+     *
+     * @param array{stream_id: string, type: string, payload: array<string, mixed>, seq: int, recorded_at?: ?string} $row
+     */
+    private static function forView(array $row): Event
+    {
+        if ($row['type'] === 'session.model_called') {
+            $row['payload'] = [];
+        }
+
+        return Event::fromArray($row);
     }
 }

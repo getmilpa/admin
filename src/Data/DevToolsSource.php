@@ -38,8 +38,8 @@ use Milpa\Runtime\Kernel;
  * line reader when it is the file — and sessions, debt and evidence are derived from that one pass; the
  * timeline reduces the already-fetched stream with `SessionReducer`. The file reader mirrors
  * `FileEventStore`'s line format exactly (one JSON object per line: `stream_id`, `type`, `payload`, `seq`,
- * optional `recorded_at`; blank lines skipped) and differs in one thing only: a line that does not decode
- * is COUNTED and skipped, never a failure that blanks every block.
+ * optional `recorded_at`; blank lines skipped). Malformed lines are counted and skipped. File views keep
+ * the position and time of model calls without retaining the input sent to the model.
  *
  * AUDIT PAINTING FOR WHAT `milpa/agent`'s TRANSCRIPT PROJECTOR DELEGATES TO AUDIT SURFACES: the timeline
  * asks `SessionProjector` first and uses its translation as is. Only an event the projector maps to null
@@ -203,9 +203,10 @@ final class DevToolsSource
         }
 
         return $this->guard(function () use ($sessionId, $out): array {
-            $ledger = $this->ledger();
+            $streamId = \Milpa\Agent\SessionStore::PREFIX . $sessionId;
+            $ledger = $this->ledger($streamId);
             $out['unreadable'] = $ledger['unreadable'];
-            $stream = $ledger['streams'][\Milpa\Agent\SessionStore::PREFIX . $sessionId] ?? [];
+            $stream = $ledger['streams'][$streamId] ?? [];
             if ($stream === []) {
                 return $out;
             }
@@ -321,17 +322,15 @@ final class DevToolsSource
     }
 
     /**
-     * The whole ledger in ONE read, keyed by stream id and ordered by `seq` within each — plus how many
-     * lines could not be read when it is the file (a store gives its streams as they are).
+     * One read, keyed by stream id and ordered by sequence within each. A timeline can restrict the
+     * file view to a single stream. Registered stores always supply their original streams.
      *
      * @return array{source: string, streams: array<string, list<Event>>, unreadable: int}
      */
-    private function ledger(): array
+    private function ledger(?string $streamId = null): array
     {
-        $whence = $this->whence();
-        if ($whence === null) {
-            throw new \RuntimeException('no event store in the container and no kernel: the agent ledger has no root to live under');
-        }
+        $whence = $this->whence()
+            ?? throw new \RuntimeException('no event store in the container and no kernel: the agent ledger has no root to live under');
         if ($whence['events'] !== null) {
             return ['source' => $whence['source'], 'streams' => $whence['events']->replayAll(), 'unreadable' => 0];
         }
@@ -344,7 +343,7 @@ final class DevToolsSource
             return ['source' => $whence['source'], 'streams' => $streams, 'unreadable' => 0];
         }
 
-        return ['source' => $whence['source'], ...DevToolsLedger::read((string) $whence['path'])];
+        return ['source' => $whence['source'], ...DevToolsLedger::read((string) $whence['path'], $streamId)];
     }
 
     /**

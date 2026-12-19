@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Tests\Data;
 
+use Milpa\Admin\Data\DevToolsLedger;
 use Milpa\Admin\Data\DevToolsSource;
 use Milpa\Agent\AutonomyMode;
 use Milpa\Agent\Evidence;
@@ -593,6 +594,100 @@ final class DevToolsSourceTest extends TestCase
         $viaStore = (new DevToolsSource($registered))->snapshot();
         self::assertSame(InMemoryEventStore::class, $viaStore['source'], 'a registered store is read as it gives itself — the file under the root is not touched');
         self::assertSame(['s-mem'], array_column($viaStore['sessions']['rows'], 'id'));
+    }
+
+    public function testFileProjectionKeepsCallPositionsAndCountsInvalidRowsOutsideTheTimeline(): void
+    {
+        $root = $this->root();
+        mkdir($root . '/var');
+        $path = $root . '/' . DevToolsSource::LEDGER;
+        $call = [
+            'stream_id' => SessionStore::PREFIX . 'shown',
+            'type' => 'session.model_called',
+            'payload' => ['messages' => [['role' => 'user', 'content' => '🌱']], 'window' => ['context']],
+            'seq' => 8,
+            'recorded_at' => '2026-09-04T10:00:08.000000Z',
+        ];
+        $other = ['stream_id' => SessionStore::PREFIX . 'other'] + $call;
+        $lines = [$call, $other, ['payload' => 'invalid'] + $call, ['recorded_at' => 'not a date'] + $other];
+        $bytes = implode("\n", array_map(static fn (array $row): string => json_encode($row, JSON_THROW_ON_ERROR), $lines));
+        $bytes .= "\n\n" . self::jsonl('shown') . '{"seq":';
+        file_put_contents($path, $bytes);
+
+        $view = DevToolsLedger::read($path, $call['stream_id']);
+        self::assertSame(3, $view['unreadable']);
+        self::assertSame([$call['stream_id']], array_keys($view['streams']));
+        $projected = $view['streams'][$call['stream_id']][7];
+        self::assertSame(array_replace($call, ['payload' => []]), $projected->toArray());
+
+        $source = new DevToolsSource(self::container(null, self::kernel($root, [])));
+        $snapshot = $source->snapshot();
+        self::assertSame(3, $snapshot['sessions']['unreadable']);
+        self::assertSame(1, $snapshot['sessions']['unstarted']);
+        $timeline = $source->timeline('shown');
+        self::assertSame(3, $timeline['unreadable']);
+        self::assertSame(3, $source->timeline('missing')['unreadable']);
+        self::assertSame($snapshot['sessions']['rows'][0], $timeline['row']);
+        self::assertSame(8, $timeline['row']['events']);
+        self::assertSame(8, $timeline['row']['lastSeq']);
+        self::assertSame('2026-09-04T10:00:08Z', $timeline['row']['lastAt']);
+        self::assertSame(['opened', 'thinking', 'tool', 'debt', 'evidence', 'waiting'], array_column($timeline['events'], 'kind'));
+        self::assertSame($bytes, file_get_contents($path));
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testTheFileViewsReleaseEachModelInputAsTheyRead(): void
+    {
+        $root = $this->root();
+        mkdir($root . '/var');
+        $path = $root . '/' . DevToolsSource::LEDGER;
+        file_put_contents($path, self::jsonl('large'));
+        $input = ['messages' => [str_repeat('x', 128 * 1024)]];
+        for ($seq = 8; $seq <= 103; ++$seq) {
+            $call = new Event(SessionStore::PREFIX . 'large', 'session.model_called', $input, $seq);
+            file_put_contents($path, json_encode($call->toArray(), JSON_THROW_ON_ERROR) . "\n", FILE_APPEND);
+        }
+        $source = new DevToolsSource(self::container(null, self::kernel($root, [])));
+        memory_reset_peak_usage();
+        $start = memory_get_usage();
+        $snapshot = $source->snapshot();
+        $timeline = $source->timeline('large');
+        $extra = memory_get_peak_usage() - $start;
+
+        self::assertSame(103, $timeline['row']['events']);
+        self::assertSame($timeline['row'], $snapshot['sessions']['rows'][0]);
+        self::assertLessThan(filesize($path) / 2, $extra, 'Neither view needs the entire ledger in memory.');
+    }
+
+    public function testFileProjectionLeavesBothRegisteredStoresAndTheirPayloadsAlone(): void
+    {
+        $root = $this->root();
+        mkdir($root . '/var');
+        file_put_contents($root . '/' . DevToolsSource::LEDGER, "unreadable\n");
+        $container = self::container(null, self::kernel($root, []));
+        $payload = ['messages' => ['short'], 'window' => ['saved']];
+        $events = new InMemoryEventStore();
+        $store = new SessionStore($events);
+        $store->start('stored', 'from the session store');
+        $call = new Event(SessionStore::PREFIX . 'stored', 'session.model_called', $payload, $events->nextSeq());
+        $events->append($call);
+        $container->registerService(SessionStore::class, $store);
+        $source = new DevToolsSource($container);
+        $timeline = $source->timeline('stored');
+        self::assertSame(SessionStore::class, $timeline['source']);
+        self::assertSame(0, $timeline['unreadable']);
+        self::assertSame(2, $timeline['row']['events']);
+        self::assertSame($payload, $store->stream('stored')[1]->payload);
+
+        $priority = new InMemoryEventStore();
+        (new SessionStore($priority))->start('priority', 'from the event store');
+        $priority->append(new Event(SessionStore::PREFIX . 'priority', 'session.model_called', $payload, $priority->nextSeq()));
+        $container->registerService(EventStoreInterface::class, $priority);
+        self::assertSame(['priority'], array_column($source->snapshot()['sessions']['rows'], 'id'));
+        self::assertFalse($source->timeline('stored')['found']);
+        self::assertSame(2, $source->timeline('priority')['row']['events']);
+        self::assertSame($payload, $priority->replayAll()[SessionStore::PREFIX . 'priority'][1]->payload);
     }
 
     public function testAnUnreadableLedgerFileIsAnErrorOnEveryLedgerBlockAndNotOnTheLog(): void
