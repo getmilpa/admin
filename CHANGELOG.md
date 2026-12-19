@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [0.39.0](https://github.com/getmilpa/admin/compare/v0.38.3...v0.39.0) (2026-12-19)
+
+### Features
+
+* Read versioned and original session records together in Dev tools. Count corrupt records as unreadable before building the overview or timeline.
+* Distinguish the displayed manifest from its graduation evidence in the Plugins panel. Filter by status, compare current graduations with the full history and open reviewed evidence from recognized citations.
+* When installed, `milpa/event-store` must be at least 0.6.
+
 ## [0.38.3](https://github.com/getmilpa/admin/compare/v0.38.2...v0.38.3) (2026-12-19)
 
 
