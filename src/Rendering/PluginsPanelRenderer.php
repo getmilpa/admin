@@ -77,12 +77,15 @@ final readonly class PluginsPanelRenderer
             return PanelHtml::notice($this->catalog->tr('plugins.no_capabilities'));
         }
 
-        $data = isset($catalogue['filters'], $catalogue['choices']) ? $catalogue : CapabilityFilters::apply($catalogue, []);
+        $data = isset($catalogue['filters']['status'], $catalogue['choices']['status'], $catalogue['counts'])
+            ? $catalogue
+            : CapabilityFilters::apply($catalogue, $catalogue['filters'] ?? null);
         $empty = $data['available'] === [] && $data['installed'] === [];
 
         return implode("\n", array_filter([
             '<div class="admin-marketplace" data-marketplace>',
             $this->status($data),
+            $this->graduationCounts($data['counts']),
             PanelHtml::notice($this->catalog->tr('capabilities.consequence')),
             '<p class="admin-capabilities__form"><kbd class="mui-kbd">' . Html::escape(HouseCli::reached($this->catalog->tr('capabilities.command_form'))) . '</kbd></p>',
             $installable ? '' : PanelHtml::notice($this->catalog->tr('capabilities.needs_judge')),
@@ -94,6 +97,20 @@ final readonly class PluginsPanelRenderer
             PluginsPanelScript::filters(),
             $installable ? PluginsPanelScript::enabler() : '',
         ]));
+    }
+
+    /**
+     * Keep this summary separate from the changing number of matches in each group.
+     *
+     * @param array{total: int, current: int, ahead: int, ungraduated: int} $counts
+     */
+    private function graduationCounts(array $counts): string
+    {
+        $total = (string) $counts['total'];
+        $history = (string) ($counts['current'] + $counts['ahead']);
+
+        return '<p class="admin-marketplace__kpi" data-graduation-counts>'
+            . $this->label('kpi', (string) $counts['current'], $total, $history, $total) . '</p>';
     }
 
     /** Localized text always leaves this method escaped. */
@@ -186,6 +203,7 @@ final readonly class PluginsPanelRenderer
             . '<label>' . $this->label('search') . '<input class="mui-input mui-input--sm" type="search" name="q" value="' . Html::escape($filters['q']) . '"></label>'
             . $this->select('kind', $choices['kind'], $filters['kind'])
             . $this->select('unlocks', $choices['unlocks'], $filters['unlocks'])
+            . $this->select('status', $choices['status'], $filters['status'])
             . '<button class="mui-btn mui-btn--sm" type="submit">' . $this->label('apply') . '</button>'
             . '<a class="mui-btn mui-btn--sm mui-btn--ghost" href="?lang=' . rawurlencode($lang) . '">' . $this->label('reset') . '</a>'
             . '</form>'
@@ -201,10 +219,10 @@ final readonly class PluginsPanelRenderer
 
         return '<label>' . $this->label($name) . '<select class="mui-input mui-input--sm" name="' . $name . '">'
             . '<option value="">' . $this->label('any') . '</option>'
-            . implode('', array_map(static fn (string $value): string => '<option ' . Html::attrs([
+            . implode('', array_map(fn (string $value): string => '<option ' . Html::attrs([
                 'value' => $value,
                 'selected' => $value === $selected,
-            ]) . '>' . Html::escape($value) . '</option>', $choices))
+            ]) . '>' . ($name === 'status' ? $this->label('status.' . $value) : Html::escape($value)) . '</option>', $choices))
             . '</select></label>';
     }
 
@@ -248,6 +266,7 @@ final readonly class PluginsPanelRenderer
         $attributes = Html::attrs([
             'data-capability' => $key,
             'data-kind' => $item['kind'],
+            'data-status' => $item['graduation_status'],
             'data-unlocks' => json_encode($unlocks, \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_UNESCAPED_SLASHES),
             'data-search' => $item['search'],
         ]);
@@ -263,21 +282,42 @@ final readonly class PluginsPanelRenderer
     }
 
     /**
-     * Evidence identifies a record. A private greenhouse reference has no public URL.
+     * Version labels always describe the published index, including on an installed row.
+     * The latest release is covered by the citation only for an exact version match.
      *
      * @param array<string, mixed> $item
      */
     private function details(array $item): string
     {
-        $evidence = array_map(static fn (string $fact): string => '<code>' . Html::escape($fact) . '</code>', $item['evidence']);
+        $evidence = array_map(self::citation(...), $item['evidence']);
+        $state = $item['graduation_status'];
+        $tone = match ($state) {
+            'current' => ' mui-badge--success',
+            'ahead' => ' mui-badge--warning',
+            default => '',
+        };
         $parts = array_filter([
             $this->publisher($item['provenance']),
-            ($item['graduated'] ?? '') === '' ? '' : $this->label('graduated', $item['graduated']),
             ($item['latest'] ?? '') === '' ? '' : $this->label('latest', $item['latest']),
+            $state === 'ungraduated' ? '' : $this->label('graduated', $item['graduated']),
         ]);
 
-        return ($parts === [] ? '' : '<small class="admin-capabilities__details">' . implode(' · ', $parts) . '</small>')
+        return '<small class="admin-capabilities__details">'
+            . ($parts === [] ? '' : '<span>' . implode(' · ', $parts) . '</span>')
+            . '<span class="mui-badge' . $tone . '">' . $this->label($state === 'ungraduated' ? 'ungraduated' : 'status.' . $state) . '</span></small>'
             . ($evidence === [] ? '' : '<small class="admin-capabilities__evidence">' . $this->label('evidence') . ' ' . implode(' ', $evidence) . '</small>');
+    }
+
+    /** Link only canonical record ids to curated public cards. All other references remain text. */
+    private static function citation(string $reference): string
+    {
+        $code = '<code>' . Html::escape($reference) . '</code>';
+        if (preg_match('~\Agreenhouse:(decisions|evidence)/(\d{4})\z~', $reference, $match) !== 1) {
+            return $code;
+        }
+
+        return '<a href="https://milpahq.com/evidence/' . $match[1] . '/' . $match[2] . '.html"'
+            . ' target="_blank" rel="noopener noreferrer">' . $code . '</a>';
     }
 
     /** @param array<string, string> $provenance */

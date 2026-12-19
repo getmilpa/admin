@@ -256,6 +256,7 @@ final class AdminPage
         .milpa-admin .admin-marketplace [hidden]{display:none}
         .milpa-admin .admin-marketplace__status{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2) var(--space-4);overflow-wrap:anywhere}
         .milpa-admin .admin-marketplace__status span{font-size:var(--text-sm)}
+        .milpa-admin .admin-marketplace__kpi{margin:0;font-size:var(--text-sm);font-weight:var(--weight-medium);font-variant-numeric:tabular-nums}
         .milpa-admin .admin-marketplace__filters{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:end}
         .milpa-admin .admin-marketplace__filters label{display:grid;flex:1 1 10rem;min-width:0;gap:var(--space-1);font-size:var(--text-sm)}
         .milpa-admin .admin-marketplace__filters label:first-of-type{flex:2 1 14rem}
@@ -267,6 +268,9 @@ final class AdminPage
         .milpa-admin .admin-marketplace__dialog form div{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:var(--space-2)}
         .milpa-admin .admin-marketplace .mui-kbd{box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere}
         .milpa-admin :is(.admin-capabilities__kind,.admin-capabilities__details){display:block;color:var(--text-secondary);font-size:var(--text-xs);margin-block-start:var(--space-1);overflow-wrap:anywhere}
+        .milpa-admin .admin-capabilities__details{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2)}
+        .milpa-admin .admin-capabilities__details .mui-badge{max-width:100%;white-space:normal}
+        .milpa-admin .admin-capabilities__evidence a{display:inline-flex;align-items:center;min-height:var(--space-6);max-width:100%;overflow-wrap:anywhere}
         .milpa-admin .admin-capabilities__evidence{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2);padding-block-start:var(--space-2)}
         .milpa-admin .admin-capabilities__evidence code{min-width:0;padding:var(--space-1);background:var(--bg);border-radius:var(--radius-xs)}
         .milpa-admin .admin-capabilities__form{margin:0}

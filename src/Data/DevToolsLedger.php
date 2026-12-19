@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Data;
 
+use Milpa\EventStore\DeltaCodec;
 use Milpa\EventStore\Event;
 
 /**
@@ -64,12 +65,12 @@ final class DevToolsLedger
     {
         $streams = [];
         $unreadable = 0;
+        $codec = class_exists(DeltaCodec::class) ? new DeltaCodec(['session.model_called' => ['messages', 'window']]) : null;
         while (($line = fgets($handle)) !== false) {
-            $line = trim($line);
-            if ($line === '') {
+            if (strspn($line, " \r\n\t") === \strlen($line)) {
                 continue;
             }
-            $event = self::decodeLine($line);
+            $event = self::decodeLine($line, $codec);
             if ($event === null) {
                 ++$unreadable;
             } elseif ($only === null || $event->streamId === $only) {
@@ -84,12 +85,16 @@ final class DevToolsLedger
         return ['streams' => $streams, 'unreadable' => $unreadable];
     }
 
-    /** A bad JSON value, an invalid field or an unparseable date makes just this line unreadable. */
-    private static function decodeLine(string $line): ?Event
+    /**
+     * Verify the complete row before dropping model input. The codec forgets its bases after a
+     * corrupt event, so each dependent delta is unreadable until a fresh literal arrives. Never
+     * retry a rejected envelope as legacy JSON, even if both reserved fields look empty.
+     */
+    private static function decodeLine(string $line, ?DeltaCodec $codec): ?Event
     {
         try {
-            $row = json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
-            if (!\is_array($row) || !isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
+            $row = self::logicalRow($line, $codec);
+            if ($row === null || !isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
                 || !\is_string($row['stream_id']) || !\is_string($row['type'])
                 || !\is_array($row['payload']) || !\is_int($row['seq'])
                 || (isset($row['recorded_at']) && !\is_string($row['recorded_at']))
@@ -101,6 +106,24 @@ final class DevToolsLedger
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * A legacy installation cannot safely expand an envelope, even a literal one.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function logicalRow(string $line, ?DeltaCodec $codec): ?array
+    {
+        if ($codec !== null) {
+            return $codec->decode($line);
+        }
+        $row = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+        if (!\is_array($row) || \array_key_exists('v', $row) || \array_key_exists('codec', $row)) {
+            return null;
+        }
+
+        return $row;
     }
 
     /**
