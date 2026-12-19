@@ -34,7 +34,7 @@ use Milpa\Runtime\Kernel;
  * `var/agent-sessions.jsonl` under the kernel's root. The page says which one it is reading — the class
  * name or the path — so nobody reads an empty table as an empty ledger while the agent writes elsewhere.
  *
- * THE LEDGER IS READ ONCE PER SNAPSHOT — `replayAll()` when a store gives it, this class's own tolerant
+ * THE LEDGER IS READ ONCE PER SNAPSHOT — `replayAll()` when a store gives it, {@see DevToolsLedger}'s tolerant
  * line reader when it is the file — and sessions, debt and evidence are derived from that one pass; the
  * timeline reduces the already-fetched stream with `SessionReducer`. The file reader mirrors
  * `FileEventStore`'s line format exactly (one JSON object per line: `stream_id`, `type`, `payload`, `seq`,
@@ -344,7 +344,7 @@ final class DevToolsSource
             return ['source' => $whence['source'], 'streams' => $streams, 'unreadable' => 0];
         }
 
-        return ['source' => $whence['source'], ...self::readFile((string) $whence['path'])];
+        return ['source' => $whence['source'], ...DevToolsLedger::read((string) $whence['path'])];
     }
 
     /**
@@ -726,91 +726,6 @@ final class DevToolsSource
         $kind = self::str($payload['signal'] ?? null);
 
         return $pairs === [] ? $kind : $kind . ' — ' . self::clip(implode(', ', $pairs));
-    }
-
-    /**
-     * The ledger file read whole in one pass with this class's own tolerant reader — the same line format
-     * `FileEventStore` writes and reads (one JSON object per line, blank lines skipped, a shared lock while
-     * reading), except that a line which does not decode into an event is counted and skipped instead of
-     * failing the whole read. A path with no file is an empty ledger.
-     *
-     * @return array{streams: array<string, list<Event>>, unreadable: int}
-     */
-    private static function readFile(string $path): array
-    {
-        if (!is_file($path)) {
-            return ['streams' => [], 'unreadable' => 0];
-        }
-        $handle = fopen($path, 'r');
-        if ($handle === false) {
-            throw new \RuntimeException(\sprintf('Unable to open event store file: %s', $path));
-        }
-
-        $streams = [];
-        $unreadable = 0;
-
-        try {
-            if (!flock($handle, LOCK_SH)) {
-                throw new \RuntimeException(\sprintf('Unable to lock event store file: %s', $path));
-            }
-            while (($line = fgets($handle)) !== false) {
-                $line = trim($line);
-                if ($line === '') {
-                    continue;
-                }
-                $event = self::decodeLine($line);
-                if ($event === null) {
-                    ++$unreadable;
-
-                    continue;
-                }
-                $streams[$event->streamId][] = $event;
-            }
-        } finally {
-            flock($handle, LOCK_UN);
-            fclose($handle);
-        }
-
-        foreach ($streams as &$events) {
-            usort($events, static fn (Event $a, Event $b): int => $a->seq <=> $b->seq);
-        }
-        unset($events);
-
-        return ['streams' => $streams, 'unreadable' => $unreadable];
-    }
-
-    /** One JSONL line as the event it carries, or null when it is not one (bad JSON, a missing or mistyped field, a date that does not parse). */
-    private static function decodeLine(string $line): ?Event
-    {
-        try {
-            $row = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
-        }
-        if (!\is_array($row)
-            || !\is_string($row['stream_id'] ?? null)
-            || !\is_string($row['type'] ?? null)
-            || !\is_array($row['payload'] ?? null)
-            || !\is_int($row['seq'] ?? null)
-        ) {
-            return null;
-        }
-        $recordedAt = $row['recorded_at'] ?? null;
-        if ($recordedAt !== null && !\is_string($recordedAt)) {
-            return null;
-        }
-
-        try {
-            return Event::fromArray([
-                'stream_id' => $row['stream_id'],
-                'type' => $row['type'],
-                'payload' => $row['payload'],
-                'seq' => $row['seq'],
-                'recorded_at' => $recordedAt,
-            ]);
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     /**
