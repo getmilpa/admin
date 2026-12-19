@@ -56,6 +56,7 @@ final class TheInstallButtonHasAJudgeTest extends TestCase
             name: CapabilityInstaller::OPERATION,
             description: 'installs a capability',
             handler: static fn (array $input): array => ['ok' => true, 'enabled' => $input['capability'] ?? ''],
+            inputSchema: ['type' => 'object', 'properties' => ['capability' => ['type' => 'string']], 'required' => ['capability']],
             scopes: [CapabilityInstaller::OPERATION],
             surfaces: ['http'],
             mutating: true,
@@ -96,6 +97,17 @@ final class TheInstallButtonHasAJudgeTest extends TestCase
         self::assertNotSame(500, $response->getStatusCode(), 'a judged act does not answer internal_error');
         self::assertSame(428, $response->getStatusCode(), 'it reaches the confirm gate — installing downloads third-party code, so it asks first');
         self::assertStringContainsString('confirm_token', (string) $response->getBody(), 'and hands back the token the second click carries');
+
+        $challenge = json_decode((string) $response->getBody(), true, flags: \JSON_THROW_ON_ERROR);
+        self::assertTrue($challenge['requires_confirmation']);
+        $confirmed = self::request()->withHeader('Confirm-Token', $challenge['confirm_token']);
+        $done = $installer->handle($confirmed);
+        self::assertSame(201, $done->getStatusCode());
+        self::assertSame(['ok' => true, 'enabled' => 'milpa/devtools'], json_decode((string) $done->getBody(), true, flags: \JSON_THROW_ON_ERROR));
+
+        $replay = $installer->handle(self::request()->withHeader('Confirm-Token', $challenge['confirm_token']));
+        self::assertSame(428, $replay->getStatusCode());
+        self::assertStringContainsString('invalid or expired', (string) $replay->getBody());
     }
 
     /**

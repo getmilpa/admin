@@ -301,6 +301,36 @@ final class Catalog
             'capabilities.needs_judge' => 'Installing from this panel needs an identity that can authorize it: the act declares a scope and this app registered no policy to judge it. Install milpa/auth and enrol a passkey, or run the command above from a terminal.',
             'capabilities.consequence' => 'Installing downloads a package with Composer and adds it to config/plugins.php — you will see that file change in git. Each install asks you to confirm first.',
             'capabilities.command_form' => 'php bin/coa capabilities:enable <package> --sign',
+            'capabilities.verified' => 'Index verified with Ed25519 · %s',
+            'capabilities.packagist' => 'Unsigned Packagist index',
+            'capabilities.local' => 'Unsigned local index',
+            'capabilities.unverified' => 'Unverified index',
+            'capabilities.offline' => 'Offline catalogue · only built-in choices are available',
+            'capabilities.as_of' => 'Snapshot',
+            'capabilities.age' => '%s ago',
+            'capabilities.reason' => 'Reason',
+            'capabilities.search' => 'Search capabilities',
+            'capabilities.kind' => 'Kind',
+            'capabilities.unlocks' => 'Unlocks',
+            'capabilities.any' => 'All',
+            'capabilities.apply' => 'Apply filters',
+            'capabilities.reset' => 'Show all',
+            'capabilities.subset' => 'Apply filters to search the full catalogue again.',
+            'capabilities.empty' => 'No capabilities match these filters.',
+            'capabilities.graduated' => 'Graduated %s',
+            'capabilities.latest' => 'Latest %s',
+            'capabilities.publisher' => 'Published by %s',
+            'capabilities.evidence' => 'Evidence',
+            'capabilities.review' => 'Review installation',
+            'capabilities.authorize' => 'Confirm installation',
+            'capabilities.cancel' => 'Cancel',
+            'capabilities.cancelled' => 'Installation cancelled.',
+            'capabilities.refused' => 'Installation refused. Check your permissions and try again.',
+            'capabilities.failed' => 'Could not confirm the result. Check the installed list before retrying.',
+            'capabilities.missing' => 'Installer unavailable. Use the terminal command.',
+            'capabilities.expired' => 'Confirmation expired. Start again.',
+            'capabilities.success' => 'Installed. Reload to see the changes.',
+            'capabilities.working' => 'Installing…',
             'plugins.no_capabilities' => 'Install milpa/app-runtime to see what this app can do and the command that grows it.',
             'routes.heading' => 'Routes the booted plugins declared',
             'routes.no_kernel' => 'The kernel is not in the container: register it in public/index.php so the panel can read every booted plugin. Showing only the panel\'s own routes.',
@@ -614,6 +644,36 @@ final class Catalog
             'capabilities.needs_judge' => 'Instalar desde este panel necesita una identidad que lo pueda autorizar: el acto declara un scope y esta app no registró una política que lo juzgue. Instala milpa/auth y enrola una llave, o corre el comando de arriba desde una terminal.',
             'capabilities.consequence' => 'Instalar descarga un paquete con Composer y lo agrega a config/plugins.php — vas a ver ese archivo cambiado en git. Cada instalación te pide confirmar antes.',
             'capabilities.command_form' => 'php bin/coa capabilities:enable <paquete> --sign',
+            'capabilities.verified' => 'Índice verificado con Ed25519 · %s',
+            'capabilities.packagist' => 'Índice de Packagist sin firma',
+            'capabilities.local' => 'Índice local sin firma',
+            'capabilities.unverified' => 'Índice sin verificar',
+            'capabilities.offline' => 'Catálogo sin conexión · solo se muestran las opciones integradas',
+            'capabilities.as_of' => 'Instantánea',
+            'capabilities.age' => 'hace %s',
+            'capabilities.reason' => 'Motivo',
+            'capabilities.search' => 'Buscar capacidades',
+            'capabilities.kind' => 'Tipo',
+            'capabilities.unlocks' => 'Habilita',
+            'capabilities.any' => 'Todos',
+            'capabilities.apply' => 'Aplicar filtros',
+            'capabilities.reset' => 'Ver todo',
+            'capabilities.subset' => 'Aplica los filtros para volver a buscar en todo el catálogo.',
+            'capabilities.empty' => 'No hay capacidades que coincidan con estos filtros.',
+            'capabilities.graduated' => 'Graduada %s',
+            'capabilities.latest' => 'Última %s',
+            'capabilities.publisher' => 'Publica %s',
+            'capabilities.evidence' => 'Evidencia',
+            'capabilities.review' => 'Revisar instalación',
+            'capabilities.authorize' => 'Confirmar instalación',
+            'capabilities.cancel' => 'Cancelar',
+            'capabilities.cancelled' => 'Instalación cancelada.',
+            'capabilities.refused' => 'Instalación rechazada. Revisa tus permisos y vuelve a intentarlo.',
+            'capabilities.failed' => 'No se pudo confirmar el resultado. Revisa la lista de instaladas antes de reintentar.',
+            'capabilities.missing' => 'Instalador no disponible. Usa el comando de terminal.',
+            'capabilities.expired' => 'La confirmación caducó. Vuelve a empezar.',
+            'capabilities.success' => 'Instalada. Recarga para ver los cambios.',
+            'capabilities.working' => 'Instalando…',
             'plugins.no_capabilities' => 'Instala milpa/app-runtime para ver qué puede hacer esta app y el comando que la hace crecer.',
             'routes.heading' => 'Rutas que declararon los plugins arrancados',
             'routes.no_kernel' => 'El kernel no está en el container: regístralo en public/index.php para que el panel lea todos los plugins arrancados. Se muestran sólo las rutas del propio panel.',
@@ -689,6 +749,18 @@ final class Catalog
         $message = self::MESSAGES[$this->locale][$key] ?? self::MESSAGES[self::DEFAULT_LOCALE][$key] ?? $key;
 
         return $args === [] ? $message : vsprintf($message, $args);
+    }
+
+    /**
+     * Join a list using the conjunction of the requested locale.
+     *
+     * @param list<string> $items
+     */
+    public function join(array $items): string
+    {
+        $last = array_pop($items) ?? '';
+
+        return $items === [] ? $last : implode(', ', $items) . ' ' . $this->tr('list.and') . ' ' . $last;
     }
 
     /** True when the catalog knows the key — how a section title is told apart from a literal. */

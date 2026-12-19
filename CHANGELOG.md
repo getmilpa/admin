@@ -1,6 +1,15 @@
 # Changelog
 
 
+## [0.38.3](https://github.com/getmilpa/admin/compare/v0.38.2...v0.38.3) (2026-12-19)
+
+
+### Features
+
+* Show the verification status, signing key and age of the capability index in the Plugins panel. Each entry includes publisher, version and release evidence when available.
+* Filter the catalogue in the browser or use the search form without JavaScript.
+* Require explicit confirmation before installing a capability and keep the confirmation token out of URLs and request bodies.
+
 ## [0.38.2](https://github.com/getmilpa/admin/compare/v0.38.1...v0.38.2) (2026-12-19)
 
 

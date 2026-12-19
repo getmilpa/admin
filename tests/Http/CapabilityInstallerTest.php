@@ -14,7 +14,12 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Tests\Http;
 
+use Milpa\Admin\AdminSettings;
 use Milpa\Admin\Http\CapabilityInstaller;
+use Milpa\Admin\I18n\Catalog;
+use Milpa\Admin\Rendering\PluginsPanelRenderer;
+use Milpa\Admin\Rendering\PluginsPanelScript;
+use Milpa\Live\ValueObjects\StateSnapshot;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -50,9 +55,14 @@ final class CapabilityInstallerTest extends TestCase
      */
     public function testTheConfirmationTokenIsSentAsAHeaderAndNotInTheBody(): void
     {
-        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/AdminHtmlRenderer.php');
+        $source = PluginsPanelScript::enabler();
 
         self::assertStringContainsString("'Confirm-Token': token", $source);
+        self::assertStringContainsString('const body = JSON.stringify({capability})', $source);
+        self::assertStringContainsString('first.status !== 428', $source);
+        self::assertStringContainsString('answer.requires_confirmation !== true', $source);
+        self::assertStringContainsString("redirect: 'error'", $source);
+        self::assertStringNotContainsString('window.confirm(', $source);
         self::assertStringNotContainsString('confirm_token: answer.confirm_token', $source, 'the token in the body is a loop, not a confirmation');
     }
 
@@ -61,10 +71,16 @@ final class CapabilityInstallerTest extends TestCase
      */
     public function testTheButtonPostsToThePanelsOwnEndpoint(): void
     {
-        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/AdminHtmlRenderer.php');
+        $panel = new PluginsPanelRenderer(new Catalog(), new AdminSettings(route: '/custom/admin'));
+        $html = $panel->render(new StateSnapshot('p', 'admin-plugins', '1', [
+            'installable' => true,
+            'capabilities' => ['available' => [['package' => 'milpa/queue']]],
+        ]));
 
-        self::assertStringContainsString("fetch('{ENDPOINT}'", $source);
-        self::assertStringNotContainsString("fetch('/capabilities/enable'", $source);
-        self::assertStringContainsString("'/capabilities/enable'", $source, 'the endpoint is still built from the panel route');
+        self::assertStringContainsString('data-endpoint="/custom/admin/capabilities/enable"', $html);
+        self::assertStringContainsString('fetch(labels.endpoint', $html);
+        self::assertStringNotContainsString("fetch('/capabilities/enable'", $html);
+        self::assertStringContainsString('dialog.showModal()', $html);
+        self::assertStringContainsString('<form method="dialog">', $html);
     }
 }

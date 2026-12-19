@@ -76,7 +76,7 @@ final readonly class HouseSource
     {
         $root = $this->root();
         $plugins = $this->plugins->snapshot();
-        $capabilities = \is_array($plugins['capabilities'] ?? null) ? $plugins['capabilities'] : [];
+        $check = FrameworkFacts::lastCheck($root);
 
         return [
             'title' => $this->settings->title,
@@ -93,15 +93,11 @@ final readonly class HouseSource
             // THE THIRD POINT, only as far as a previous press of the verb got it. Null means nobody has
             // checked — which is NOT «you are up to date», and a screen that showed an empty
             // reconciliation for the first would be claiming the second (greenhouse decisions/0294).
-            'check' => FrameworkFacts::lastCheck($root),
-            'reconciliation' => $this->reconciliation($root),
+            'check' => $check,
+            'reconciliation' => $check === null ? null : $this->reconciliation($root, $check),
             'packages' => $this->packages($root),
-            'capabilities' => [
-                'installed' => \is_array($capabilities['installed'] ?? null) ? array_values($capabilities['installed']) : [],
-                'available' => \is_array($capabilities['available'] ?? null) ? array_values($capabilities['available']) : [],
-                'source' => \is_string($capabilities['source'] ?? null) ? $capabilities['source'] : '',
-            ],
-            'plugins' => \count(\is_array($plugins['plugins'] ?? null) ? $plugins['plugins'] : []),
+            'capabilities' => $plugins['capabilities'] ?? ['installed' => [], 'available' => [], 'source' => ''],
+            'plugins' => \count($plugins['plugins']),
             'routes' => \count($this->routes->snapshot()['routes'] ?? []),
         ];
     }
@@ -119,11 +115,7 @@ final readonly class HouseSource
     private function foundation(string $root): array
     {
         $blank = ['declared' => false, 'domain' => null, 'objective' => null, 'founded_at' => null, 'boundaries' => 0, 'authorities' => []];
-        $file = $root . '/.milpa/foundation.json';
-        if ($root === '' || !is_file($file)) {
-            return $blank;
-        }
-        $read = json_decode((string) file_get_contents($file), true);
+        $read = self::read($root, '/.milpa/foundation.json');
         if (!\is_array($read)) {
             return $blank;
         }
@@ -131,12 +123,7 @@ final readonly class HouseSource
             ? trim((string) $read[$key])
             : null;
 
-        $authorities = [];
-        foreach (\is_array($read['authorities'] ?? null) ? $read['authorities'] : [] as $what => $who) {
-            if (\is_string($what) && \is_string($who)) {
-                $authorities[$what] = $who;
-            }
-        }
+        $authorities = \is_array($read['authorities'] ?? null) ? $read['authorities'] : [];
 
         return [
             'declared' => true,
@@ -144,7 +131,7 @@ final readonly class HouseSource
             'objective' => $text('objective'),
             'founded_at' => $text('founded_at'),
             'boundaries' => \count(\is_array($read['boundaries'] ?? null) ? $read['boundaries'] : []),
-            'authorities' => $authorities,
+            'authorities' => array_filter($authorities, static fn (mixed $who, mixed $what): bool => \is_string($what) && \is_string($who), \ARRAY_FILTER_USE_BOTH),
         ];
     }
 
@@ -172,34 +159,32 @@ final readonly class HouseSource
      * per-release cache it filled. A release whose cache went missing answers null rather than being
      * re-fetched during a render (greenhouse decisions/0281, 0294).
      *
+     * @param array<string, string> $check
+     *
      * @return array{latest: string, at: string, summary: array<string, int>, rows: list<array{path: string, status: string}>}|null
      */
-    private function reconciliation(string $root): ?array
+    private function reconciliation(string $root, array $check): ?array
     {
-        $check = FrameworkFacts::lastCheck($root);
-        if ($check === null || $root === '') {
+        if (!isset($check['latest'], $check['at'])) {
             return null;
         }
-        $cache = $root . '/storage/framework-releases/' . $check['latest'] . '.json';
-        if (!is_file($cache)) {
-            return null;
-        }
-        $read = json_decode((string) file_get_contents($cache), true);
-        if (!\is_array($read)) {
-            return null;
-        }
-        /** @var array<string, string> $ships */
-        $ships = array_filter($read, '\is_string');
+        $read = self::read($root, '/storage/framework-releases/' . $check['latest'] . '.json');
+        $judged = $read === null ? null : FrameworkFacts::reconcile($root, array_filter($read, 'is_string'));
 
-        $judged = FrameworkFacts::reconcile($root, $ships);
-        if ($judged === null) {
-            return null;
-        }
-
-        return ['latest' => $check['latest'], 'at' => $check['at'], 'summary' => $judged['summary'], 'rows' => $judged['rows']];
+        return $judged === null ? null : [
+            'latest' => $check['latest'], 'at' => $check['at'],
+            'summary' => $judged['summary'], 'rows' => $judged['rows'],
+        ];
     }
 
-    /** The app's root, from the kernel the app registered — '' when there is none to ask. */
+    /** @return array<string, mixed>|null */
+    private static function read(string $root, string $path): ?array
+    {
+        $value = $root !== '' && is_file($root . $path) ? json_decode((string) file_get_contents($root . $path), true) : null;
+
+        return \is_array($value) ? $value : null;
+    }
+
     private function root(): string
     {
         $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;

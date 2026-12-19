@@ -89,7 +89,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $body = match ($name) {
             HouseComponent::NAME => $painter->house($state),
             IdentityComponent::NAME => $painter->identity($state),
-            PluginsComponent::NAME => $painter->plugins($state),
+            PluginsComponent::NAME => (new PluginsPanelRenderer($painter->catalog, $painter->settings))->render($state),
             RoutesComponent::NAME => $painter->routes($state),
             SettingsComponent::NAME => $painter->settings($state),
             StackComponent::NAME => $painter->stack($state),
@@ -153,114 +153,84 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     {
         $data = $state->data;
         $foundation = \is_array($data['foundation'] ?? null) ? $data['foundation'] : [];
-        $capabilities = \is_array($data['capabilities'] ?? null) ? $data['capabilities'] : [];
-        $installed = \is_array($capabilities['installed'] ?? null) ? array_values(array_filter($capabilities['installed'], 'is_array')) : [];
-        $available = \is_array($capabilities['available'] ?? null) ? array_values(array_filter($capabilities['available'], 'is_array')) : [];
+        $installed = PanelHtml::rows($data['capabilities']['installed'] ?? null);
+        $available = PanelHtml::rows($data['capabilities']['available'] ?? null);
+        $source = (string) ($data['capabilities']['source'] ?? '');
         $principal = (string) ($state->meta['principal'] ?? '');
         $gate = (string) ($data['gate'] ?? '');
-        $root = (string) ($data['root'] ?? '');
-
-        $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('house.heading')) . '</h2>'];
-        $out[] = '<p class="admin-house__doctrine">' . Html::escape($this->catalog->tr('house.doctrine')) . '</p>';
-
-        // ── WHO IS IN IT ────────────────────────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.who')) . '</h3>';
-        $out[] = $principal === ''
-            ? $this->notice($this->catalog->tr('house.who.nobody', $gate), 'warning')
-            : '<p class="admin-house__line">' . Html::escape($this->catalog->tr('house.who.signed', $principal))
-                . ' — ' . Html::escape($this->catalog->tr('house.who.gate', $gate)) . '</p>';
-
-        // ── FOUNDED TO ──────────────────────────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.founded')) . '</h3>';
-        $out[] = $this->houseFoundation($foundation);
-
-        // ── WHAT THIS HOUSE HAS CHANGED SINCE IT WAS BORN ───────────────────────────────────────
-        //
-        // Right after «founded to», because it answers the same question one step later: not just which
-        // framework this house came from, but how far it has walked from it. Two of the update's three
-        // points; the third — what the NEW skeleton ships — is a verb, not something a render asks for
-        // (greenhouse decisions/0293).
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.divergence')) . '</h3>';
-        $out[] = $this->houseDivergence(
-            \is_array($data['divergence'] ?? null) ? $data['divergence'] : null,
-            \is_array($data['divergenceRows'] ?? null) ? array_values(array_filter($data['divergenceRows'], '\\is_array')) : [],
-        );
-
-        // ── WHAT A NEWER SKELETON WOULD DO ──────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.update')) . '</h3>';
-        $out[] = $this->houseUpdate(
-            \is_array($data['reconciliation'] ?? null) ? $data['reconciliation'] : null,
-            \is_array($data['divergence'] ?? null),
-        );
-
-        // ── WHAT IT CAN BE ASKED FOR ────────────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.can')) . '</h3>';
-        if ($installed === []) {
-            $out[] = $this->notice($this->catalog->tr('house.can.none'), 'danger');
-        } else {
-            $out[] = '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.can.count', (string) \count($installed))) . '</p>';
-            $out[] = '<ul class="admin-house__caps">' . implode('', array_map($this->houseCapability(...), $installed)) . '</ul>';
-        }
-
-        // ── WHAT IT CANNOT DO YET ───────────────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.cannot')) . '</h3>';
-        if ($available === []) {
-            $out[] = '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.cannot.none')) . '</p>';
-        } else {
-            $out[] = '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.cannot.hint')) . '</p>';
-            $out[] = '<ul class="admin-house__caps">' . implode('', array_map($this->houseOffer(...), $available)) . '</ul>';
-        }
-        $source = (string) ($capabilities['source'] ?? '');
-        if ($source !== '') {
-            $out[] = '<p class="admin-house__aside">' . Html::escape($this->catalog->tr('house.cannot.index', $source)) . '</p>';
-        }
-
-        // ── THE NEXT MOVE ───────────────────────────────────────────────────────────────────────
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.next')) . '</h3>';
+        $divergence = \is_array($data['divergence'] ?? null) ? $data['divergence'] : null;
+        $heading = fn (string $key): string => '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.' . $key)) . '</h3>';
         [$says, $command] = $this->houseNextMove($foundation, $installed, $source);
-        $out[] = $this->notice($says, 'info');
-        // The command on its own line, as a `<code>`, exactly as the capability rows do it. A next
-        // move that is a governed operation says the operation — never «edit this file»
-        // (greenhouse decisions/0266).
-        if ($command !== '') {
-            $out[] = '<p><code class="admin-house__command">' . Html::escape($command) . '</code></p>';
-        }
 
-        // ── STANDING ────────────────────────────────────────────────────────────────────────────
-        // Last, and quietly: it is the only block a person does not need in order to act.
-        $packages = \is_array($data['packages'] ?? null) ? $data['packages'] : [];
+        return implode("\n", array_filter([
+            '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('house.heading')) . '</h2>',
+            '<p class="admin-house__doctrine">' . Html::escape($this->catalog->tr('house.doctrine')) . '</p>',
+            $heading('who'),
+            $principal === ''
+                ? PanelHtml::notice($this->catalog->tr('house.who.nobody', $gate), 'warning')
+                : '<p class="admin-house__line">' . Html::escape($this->catalog->tr('house.who.signed', $principal))
+                    . ' — ' . Html::escape($this->catalog->tr('house.who.gate', $gate)) . '</p>',
+            $heading('founded'),
+            $this->houseFoundation($foundation),
+            $heading('divergence'),
+            $this->houseDivergence($divergence, PanelHtml::rows($data['divergenceRows'] ?? null)),
+            $heading('update'),
+            $this->houseUpdate(\is_array($data['reconciliation'] ?? null) ? $data['reconciliation'] : null, $divergence !== null),
+            $heading('can'),
+            $this->houseCapabilities($installed, true),
+            $heading('cannot'),
+            $this->houseCapabilities($available, false),
+            $source === '' ? '' : '<p class="admin-house__aside">' . Html::escape($this->catalog->tr('house.cannot.index', $source)) . '</p>',
+            $heading('next'),
+            PanelHtml::notice($says),
+            $command === '' ? '' : '<p><code class="admin-house__command">' . Html::escape($command) . '</code></p>',
+            $heading('standing'),
+            $this->houseStanding($data),
+        ]));
+    }
+
+    /** @param list<array<string, mixed>> $items */
+    private function houseCapabilities(array $items, bool $installed): string
+    {
+        if ($installed && $items === []) {
+            return PanelHtml::notice($this->catalog->tr('house.can.none'), 'danger');
+        }
+        $hint = $installed ? $this->catalog->tr('house.can.count', (string) \count($items))
+            : $this->catalog->tr($items === [] ? 'house.cannot.none' : 'house.cannot.hint');
+
+        return '<p class="admin-house__hint">' . Html::escape($hint) . '</p>'
+            . ($items === [] ? '' : "\n" . '<ul class="admin-house__caps">'
+                . implode('', array_map($installed ? $this->houseCapability(...) : $this->houseOffer(...), $items)) . '</ul>');
+    }
+
+    /**
+     * Keep the installed versions beside the package count for reproducible reports (0269).
+     *
+     * @param array<string, mixed> $data
+     */
+    private function houseStanding(array $data): string
+    {
+        $root = (string) ($data['root'] ?? '');
         $standing = [
             $this->catalog->tr('house.standing.route', (string) ($data['route'] ?? '')),
             $this->catalog->tr('house.standing.surface', (string) ($data['routes'] ?? 0), (string) ($data['plugins'] ?? 0)),
-            $this->catalog->tr('house.standing.packages', (string) ($packages['count'] ?? 0)),
+            $this->catalog->tr('house.standing.packages', (string) ($data['packages']['count'] ?? 0)),
             $root === '' ? $this->catalog->tr('house.standing.rootless') : $this->catalog->tr('house.standing.root', $root),
         ];
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('house.standing')) . '</h3>';
-        $out[] = '<ul class="admin-house__standing"><li>'
-            . implode('</li><li>', array_map(Html::escape(...), $standing))
-            . '</li></ul>';
+        $rows = PanelHtml::rows($data['packages']['rows'] ?? null);
 
-        // AND THE ROWS THEMSELVES, which this block used to read and throw away.
-        //
-        // The source returned every package with its resolved version and only the COUNT was painted,
-        // so «17 packages» was the whole answer to «which ones, at which versions» — the question a
-        // person actually asks before reporting a bug or reproducing one. The sidebar's footer names
-        // the two that identify the app and links HERE for the rest, so this is where the rest has to
-        // be (greenhouse decisions/0269).
-        $rows = \is_array($packages['rows'] ?? null) ? $packages['rows'] : [];
-        if ($rows !== []) {
-            $items = '';
-            foreach ($rows as $row) {
-                if (!\is_array($row)) {
-                    continue;
-                }
-                $items .= '<li><code>' . Html::escape((string) ($row['name'] ?? '')) . '</code>'
-                    . '<span class="admin-house__version">' . Html::escape((string) ($row['version'] ?? '')) . '</span></li>';
-            }
-            $out[] = '<ul class="admin-house__packages">' . $items . '</ul>';
-        }
+        return '<ul class="admin-house__standing"><li>' . implode('</li><li>', array_map(Html::escape(...), $standing)) . '</li></ul>'
+            . ($rows === [] ? '' : "\n" . '<ul class="admin-house__packages">' . implode('', array_map(
+                self::housePackage(...),
+                $rows,
+            )) . '</ul>');
+    }
 
-        return implode("\n", $out);
+    /** @param array<string, mixed> $package */
+    private static function housePackage(array $package): string
+    {
+        return '<li><code>' . Html::escape((string) ($package['name'] ?? '')) . '</code>'
+            . '<span class="admin-house__version">' . Html::escape((string) ($package['version'] ?? '')) . '</span></li>';
     }
 
     /**
@@ -273,19 +243,19 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      * A house with no birth record gets no button at all: there is nothing to compare against, and the
      * divergence notice above already says why (greenhouse decisions/0294).
      *
-     * @param array{latest: string, at: string, summary: array<string, int>, rows: list<array{path: string, status: string}>}|null $result
+     * @param array<string, mixed>|null $result A reconciliation snapshot with a release, summary and file rows
      */
     private function houseUpdate(?array $result, bool $comparable): string
     {
         if (!$comparable) {
-            return $this->notice($this->catalog->tr('house.update.incomparable'));
+            return PanelHtml::notice($this->catalog->tr('house.update.incomparable'));
         }
 
         $button = '<p><button type="button" class="mui-btn mui-btn--sm admin-fwcheck">'
             . Html::escape($this->catalog->tr('house.update.check')) . '</button>'
-            . '<span class="admin-fwcheck-said" hidden></span></p>' . $this->frameworkChecker();
+            . '<span class="admin-fwcheck-said" hidden></span></p>' . $this->frameworkScript('check');
 
-        if ($result === null) {
+        if (!\is_string($result['latest'] ?? null) || !\is_array($result['rows'] ?? null) || !\is_array($result['summary'] ?? null)) {
             return '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.update.unasked')) . '</p>' . $button;
         }
 
@@ -298,17 +268,8 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
 
         // Settled and kept are counted, never listed: a person is looking for what needs a decision,
         // and rows that need none are the padding this panel keeps removing.
-        $rows = [];
-        foreach ($result['rows'] as $row) {
-            if (\in_array($row['status'], ['settled', 'kept'], true)) {
-                continue;
-            }
-            $rows[] = '<tr><td><code class="admin-house__path">' . Html::escape($row['path']) . '</code></td>'
-                . '<td><span class="mui-badge' . ($row['status'] === 'conflicted' ? ' mui-badge--warning' : '') . '">'
-                . Html::escape($this->catalog->tr('house.update.' . $row['status'])) . '</span></td>'
-                . '<td class="admin-house__what">' . Html::escape($this->catalog->tr('house.update.' . $row['status'] . '.what')) . '</td></tr>';
-        }
-
+        $changes = array_filter(PanelHtml::rows($result['rows']), static fn (array $row): bool => !\in_array($row['status'] ?? null, ['settled', 'kept'], true));
+        $rows = array_map(fn (array $row): string => $this->fileRow($row, 'update'), array_values($changes));
         if ($rows === []) {
             return $out . '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.update.nothing')) . '</p>';
         }
@@ -317,22 +278,16 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         // are the only two the operation will write; with none of them the act would refuse, and a
         // button whose only outcome is a refusal is the shape this panel keeps removing
         // (greenhouse decisions/0289, 0297).
-        $takeable = 0;
-        foreach ($result['rows'] as $row) {
-            if (\in_array($row['status'], ['offered', 'added'], true)) {
-                ++$takeable;
-            }
-        }
-
+        $takeable = \count(array_filter($changes, static fn (array $row): bool => \in_array($row['status'] ?? null, ['offered', 'added'], true)));
         $apply = $takeable === 0
             ? '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.update.nothing_safe')) . '</p>'
             : '<p>' . Html::escape($this->catalog->tr('house.update.take', (string) $takeable)) . '</p>'
                 . '<p><button type="button" class="mui-btn mui-btn--sm mui-btn--primary admin-fwapply">'
                 . Html::escape($this->catalog->tr('house.update.apply')) . '</button>'
                 . '<span class="admin-fwapply-said" hidden></span></p>'
-                . $this->frameworkApplier();
+                . $this->frameworkScript('apply');
 
-        return $out . $this->table(['col.file', 'col.state', 'col.what'], $rows) . $apply;
+        return $out . PanelHtml::table($this->catalog, ['col.file', 'col.state', 'col.what'], $rows) . $apply;
     }
 
     /**
@@ -342,13 +297,13 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      * panel keeps removing; the two or three that diverged are what a person is looking for, and
      * burying them in identical rows is how a screen stops being read (greenhouse decisions/0250).
      *
-     * @param array{born: string, at: string, untouched: int, customized: int, deleted: int}|null $summary
-     * @param list<array<string, mixed>>                                                          $rows
+     * @param array<string, mixed>|null  $summary A snapshot of the files relative to the founding release
+     * @param list<array<string, mixed>> $rows
      */
     private function houseDivergence(?array $summary, array $rows): string
     {
-        if ($summary === null) {
-            return $this->notice($this->catalog->tr('house.divergence.unknown'));
+        if (!\is_string($summary['born'] ?? null) || !isset($summary['customized'], $summary['deleted'], $summary['untouched'])) {
+            return PanelHtml::notice($this->catalog->tr('house.divergence.unknown'));
         }
 
         $out = '<p class="admin-house__hint">' . Html::escape($this->catalog->tr(
@@ -370,16 +325,24 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         // `table()` takes RENDERED rows, not cells — one `<tr>` per entry. Building an array of cells
         // here type-checked as a list of arrays and would have silently `implode`d «Array» into the
         // markup; phpstan named it at the argument.
-        $rows = [];
-        foreach ($diverged as $row) {
-            $status = \is_string($row['status'] ?? null) ? $row['status'] : '';
-            $rows[] = '<tr><td><code class="admin-house__path">'
-                . Html::escape(\is_string($row['path'] ?? null) ? $row['path'] : '') . '</code></td>'
-                . '<td><span class="mui-badge' . ($status === 'deleted' ? ' mui-badge--warning' : '') . '">'
-                . Html::escape($this->catalog->tr('house.divergence.' . $status)) . '</span></td></tr>';
-        }
+        return $out . PanelHtml::table($this->catalog, ['col.file', 'col.state'], array_map(
+            fn (array $row): string => $this->fileRow($row, 'divergence'),
+            $diverged,
+        ));
+    }
 
-        return $out . $this->table(['col.file', 'col.state'], $rows);
+    /** @param array<string, mixed> $row */
+    private function fileRow(array $row, string $comparison): string
+    {
+        $status = self::detail($row['status'] ?? null);
+        $key = 'house.' . $comparison . '.' . $status;
+        $warning = $status === ($comparison === 'update' ? 'conflicted' : 'deleted');
+
+        return '<tr><td><code class="admin-house__path">' . Html::escape(self::detail($row['path'] ?? null)) . '</code></td>'
+            . '<td><span class="mui-badge' . ($warning ? ' mui-badge--warning' : '') . '">'
+            . Html::escape($this->catalog->tr($key)) . '</span></td>'
+            . ($comparison === 'update' ? '<td class="admin-house__what">' . Html::escape($this->catalog->tr($key . '.what')) . '</td>' : '')
+            . '</tr>';
     }
 
     /**
@@ -394,11 +357,11 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     private function houseFoundation(array $foundation): string
     {
         if (($foundation['declared'] ?? false) !== true) {
-            return $this->notice($this->catalog->tr('house.founded.absent'), 'warning');
+            return PanelHtml::notice($this->catalog->tr('house.founded.absent'), 'warning');
         }
         $domain = \is_string($foundation['domain'] ?? null) ? (string) $foundation['domain'] : '';
         if ($domain === '') {
-            return $this->notice($this->catalog->tr('house.founded.blank'), 'warning');
+            return PanelHtml::notice($this->catalog->tr('house.founded.blank'), 'warning');
         }
 
         $lines = ['<p class="admin-house__domain">' . Html::escape($domain) . '</p>'];
@@ -427,7 +390,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     private function houseCapability(mixed $capability): string
     {
         $row = \is_array($capability) ? $capability : [];
-        $unlocks = \is_array($row['unlocks'] ?? null) ? array_values(array_filter($row['unlocks'], 'is_string')) : [];
+        $unlocks = PanelHtml::strings($row['unlocks'] ?? null);
 
         return '<li class="admin-house__cap"><div class="admin-house__cap-title">'
             . Html::escape((string) ($row['title'] ?? ($row['id'] ?? '')))
@@ -494,24 +457,24 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             $out .= '<pre class="admin-snippet"><code>' . Html::escape($principal) . '</code></pre>';
             $out .= '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.scopes')) . '</h3>';
             if ($scopes === null || $scopes === []) {
-                $out .= $this->notice($this->catalog->tr($scopes === null ? 'identity.scopes.unknown' : 'identity.scopes.empty'));
+                $out .= PanelHtml::notice($this->catalog->tr($scopes === null ? 'identity.scopes.unknown' : 'identity.scopes.empty'));
             } else {
                 $rows = [];
                 foreach ($scopes as $scope) {
                     $rows[] = '<tr><td><code>' . Html::escape((string) $scope) . '</code></td></tr>';
                 }
-                $out .= $this->table(['identity.scope'], $rows);
+                $out .= PanelHtml::table($this->catalog, ['identity.scope'], $rows);
             }
             $out .= '<p>' . Html::escape($this->catalog->tr('identity.authorization')) . '</p>';
         } else {
-            $out .= $this->notice($this->catalog->tr('identity.anonymous'));
+            $out .= PanelHtml::notice($this->catalog->tr('identity.anonymous'));
         }
 
         $out .= '<p>' . Html::escape($this->catalog->tr('house.who.gate', (string) ($state->data['gate'] ?? ''))) . '</p>';
         $links = $state->data['ceremonies'] ?? [];
         $out .= '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.passkeys')) . '</h3>';
         if ($links === []) {
-            $out .= $this->notice($this->catalog->tr('identity.passkeys.unavailable'));
+            $out .= PanelHtml::notice($this->catalog->tr('identity.passkeys.unavailable'));
         } else {
             $out .= '<p>' . Html::escape(HouseCli::reached($this->catalog->tr('identity.registration'))) . '</p>';
             foreach ($links as $kind => $url) {
@@ -539,8 +502,8 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $declared = ($data['declared'] ?? false) === true;
         $malformed = ($data['malformed'] ?? false) === true;
         $gate = (string) ($data['gate'] ?? '');
-        $unresolved = \is_array($data['unresolved'] ?? null) ? array_values(array_filter($data['unresolved'], 'is_string')) : [];
-        $rows = \is_array($data['rows'] ?? null) ? array_values(array_filter($data['rows'], 'is_array')) : [];
+        $unresolved = PanelHtml::strings($data['unresolved'] ?? null);
+        $rows = PanelHtml::rows($data['rows'] ?? null);
 
         $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('settings.heading')) . '</h2>'];
         $out[] = $this->preferences((string) ($data['locale'] ?? AdminSettings::DEFAULT_LOCALE));
@@ -548,17 +511,17 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('settings.config')) . '</h3>';
         $out[] = '<p class="admin-settings__hint">' . Html::escape($this->catalog->tr('settings.config.hint')) . '</p>';
         if (!$declared) {
-            $out[] = $this->notice($this->catalog->tr(self::allDefault($rows) ? 'settings.empty' : 'settings.empty.partial'));
+            $out[] = PanelHtml::notice($this->catalog->tr(self::allDefault($rows) ? 'settings.empty' : 'settings.empty.partial'));
             $out[] = '<pre class="admin-snippet"><code>' . Html::escape((string) ($data['snippet'] ?? '')) . $this->passkeySnippet($data) . '</code></pre>';
         }
         if ($gate === AdminSettings::GATE_PASSKEY) {
-            $out[] = $this->notice($this->catalog->tr('gate.passkey'));
+            $out[] = PanelHtml::notice($this->catalog->tr('gate.passkey'));
         }
         if ($unresolved !== []) {
-            $out[] = $this->notice(
+            $out[] = PanelHtml::notice(
                 $malformed
-                    ? $this->catalog->tr('settings.malformed', $this->join($unresolved))
-                    : $this->catalog->tr('settings.unresolved', $this->join(array_map(static fn (string $name): string => '«' . $name . '»', $unresolved))),
+                    ? $this->catalog->tr('settings.malformed', $this->catalog->join($unresolved))
+                    : $this->catalog->tr('settings.unresolved', $this->catalog->join(array_map(static fn (string $name): string => '«' . $name . '»', $unresolved))),
                 'danger',
             );
         }
@@ -567,7 +530,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         foreach ($rows as $row) {
             $cells[] = $this->settingRow($row, $unresolved, $gate);
         }
-        $out[] = $this->table(['col.key', 'col.value', 'col.source'], $cells);
+        $out[] = PanelHtml::table($this->catalog, ['col.key', 'col.value', 'col.source'], $cells);
 
         return implode("\n", $out);
     }
@@ -733,184 +696,22 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         return '<header class="mui-card__header admin-panel__header"><h3 class="mui-card__title admin-panel__title">' . $titleHtml . '</h3></header>';
     }
 
-    private function plugins(StateSnapshot $state): string
-    {
-        $data = $state->data;
-        $rows = \is_array($data['plugins'] ?? null) ? $data['plugins'] : [];
-        $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('plugins.heading')) . '</h2>'];
-
-        if (($data['registry'] ?? false) !== true) {
-            $out[] = $this->notice($this->catalog->tr('plugins.no_registry'));
-        }
-
-        if ($rows === []) {
-            $out[] = $this->notice($this->catalog->tr('plugins.empty'));
-        } else {
-            $cells = [];
-            foreach ($rows as $row) {
-                if (!\is_array($row)) {
-                    continue;
-                }
-                $enabled = ($row['enabled'] ?? false) === true;
-                $cells[] = '<tr>'
-                    . '<td>' . Html::escape((string) ($row['name'] ?? '')) . '</td>'
-                    . '<td>' . Html::escape((string) ($row['version'] ?? '')) . '</td>'
-                    . '<td>' . Html::escape((string) ($row['type'] ?? '')) . '</td>'
-                    . '<td><span class="mui-badge ' . ($enabled ? 'mui-badge--success' : 'mui-badge--warning') . '">'
-                        . Html::escape($this->catalog->tr($enabled ? 'on' : 'off')) . '</span></td>'
-                    . '<td>' . Html::escape((string) ($row['source'] ?? '')) . '</td>'
-                    . '<td><code>' . Html::escape((string) ($row['class'] ?? $this->catalog->tr('none'))) . '</code></td>'
-                    . '</tr>';
-            }
-            $out[] = $this->table(['col.name', 'col.version', 'col.type', 'col.enabled', 'col.source', 'col.class'], $cells);
-        }
-
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('plugins.capabilities')) . '</h3>';
-        $capabilities = $data['capabilities'] ?? null;
-        if (!\is_array($capabilities)) {
-            $out[] = $this->notice($this->catalog->tr('plugins.no_capabilities'));
-        } else {
-            $available = \is_array($capabilities['available'] ?? null) ? array_values(array_filter($capabilities['available'], '\\is_array')) : [];
-            $installed = \is_array($capabilities['installed'] ?? null) ? array_values(array_filter($capabilities['installed'], '\\is_array')) : [];
-            // WHAT INSTALLING DOES, SAID ONCE, AS A FILE. Twelve rows repeating a consequence is
-            // noise; naming the line that changes in `git status` is the answer to the only question
-            // somebody actually has before pressing a button (greenhouse decisions/0250).
-            $out[] = $this->notice($this->catalog->tr('capabilities.consequence'));
-            // THE COMMAND, ONCE, AS A FORM. Seven rows repeating 45 near-identical characters is
-            // redundancy the table already carries — the package IS the first column.
-            $out[] = '<p class="admin-capabilities__form"><kbd class="mui-kbd">' . Html::escape(HouseCli::reached($this->catalog->tr('capabilities.command_form'))) . '</kbd></p>';
-            // NO BUTTON WHERE THE ACT CANNOT BE JUDGED, and the reason said instead of hidden. The
-            // operation declares a scope; with no `OperationHttpPolicy` in the app nothing here can hold
-            // it, and the button answered `internal_error` (greenhouse decisions/0289). The command form
-            // above stays either way — a person with a terminal was never blocked.
-            $installable = ($data['installable'] ?? null) === true;
-            if (!$installable) {
-                $out[] = $this->notice($this->catalog->tr('capabilities.needs_judge'));
-            }
-            $out[] = $this->capabilityTable($available, $installed, $installable);
-            // The enabler's script is only worth shipping where there is a button for it to bind to.
-            if ($installable) {
-                $out[] = $this->capabilityEnabler();
-            }
-        }
-
-        return implode("\n", $out);
-    }
-
     /**
-     * @param list<mixed> $items
-     * @param bool        $offerToEnable whether each row gets the button that runs `capabilities:enable`
-     * @param bool        $installed     whether the row is an already-installed capability rather than an available one
+     * Bind a framework script to this panel's endpoint and localized status messages.
+     * Both scripts are emitted only beside a button the house can actually serve.
+     *
+     * @param 'check'|'apply' $action
      */
-    /**
-     * Equipping the house: one table, the act in a fixed column, the command factored out.
-     *
-     * This was a bullet list with the CLI command wedged between the title and the button, so every
-     * button landed on a different x — the commands are 45 characters and no two are the same length.
-     * It read as a debug dump on the screen where a person decides what their house becomes.
-     *
-     * ── WHY A TABLE AND NOT CARDS ───────────────────────────────────────────────────────────────
-     *
-     * Because there is nothing to put on a card. Each capability has an id, a package, ONE sentence,
-     * and sometimes a list of unlocks. No icon, no version, no author, no screenshot. A card grid of
-     * one-sentence items is padding pretending to be design, and the panel already speaks table —
-     * the plugins table sits directly above this one.
-     *
-     * ── THE WORDS ARE THE ONES A NEWCOMER ALREADY OWNS ──────────────────────────────────────────
-     *
-     * `Available` and `Installed`, not `held` or `standing` or `in this house`. Somebody twenty
-     * minutes into this framework does not yet own the house vocabulary, and this is the screen where
-     * they decide what to install — the worst possible place to spend their vocabulary budget.
-     *
-     * And the consequence is named as a FILE: installing rewrites `config/plugins.php`, which is what
-     * they will see in `git status` tomorrow. Every abstract phrasing of "code will run inside your
-     * app" is weaker than naming the line that changes.
-     *
-     * @param list<array<string, mixed>> $available
-     * @param list<array<string, mixed>> $installed
-     */
-    private function capabilityTable(array $available, array $installed, bool $installable = true): string
+    private function frameworkScript(string $action): string
     {
-        $rows = [];
-        // AVAILABLE FIRST: this screen is for deciding, and the group that carries a decision is the
-        // subject. What is already installed is the receipt underneath it.
-        $rows[] = $this->capabilityGroup('capabilities.available', \count($available), 'capabilities.available_note', 'available');
-
-        foreach ($available as $item) {
-            $rows[] = $this->capabilityRow($item, 'package', $installable);
-        }
-
-        $rows[] = $this->capabilityGroup('capabilities.installed', \count($installed), 'capabilities.installed_note', 'installed');
-
-        foreach ($installed as $item) {
-            $rows[] = $this->capabilityRow($item, 'id', false, installed: true);
-        }
-
-        return '<div class="mui-table-wrap"><table class="mui-table admin-capabilities">'
-            . '<thead><tr>'
-            . '<th scope="col">' . Html::escape($this->catalog->tr('capabilities.col.name')) . '</th>'
-            . '<th scope="col">' . Html::escape($this->catalog->tr('capabilities.col.what')) . '</th>'
-            . '<th scope="col" class="admin-capabilities__act">' . Html::escape($this->catalog->tr('capabilities.col.act')) . '</th>'
-            . '</tr></thead>'
-            . implode('', $rows)
-            . '</table></div>';
-    }
-
-    /**
-     * A group heading that is a real rowgroup, so it is announced once and not repeated per row.
-     */
-    private function capabilityGroup(string $labelKey, int $count, string $noteKey, string $state): string
-    {
-        return '<tbody data-state="' . $state . '"><tr class="admin-capabilities__group"><th scope="rowgroup" colspan="3">'
-            . '<span>' . Html::escape($this->catalog->tr($labelKey)) . '</span>'
-            . '<span class="admin-capabilities__count">' . $count . '</span>'
-            . '<span class="admin-capabilities__note">' . Html::escape($this->catalog->tr($noteKey)) . '</span>'
-            . '</th></tr>';
-    }
-
-    /**
-     * One capability. The act column is never empty — an installed row says so rather than going blank,
-     * because a blank cell reads as something that has not finished loading.
-     *
-     * @param array<string, mixed> $item
-     */
-    private function capabilityRow(array $item, string $keyField, bool $offerToEnable, bool $installed = false): string
-    {
-        $key = (string) ($item[$keyField] ?? $item['package'] ?? '');
-        $title = (string) ($item['title'] ?? '');
-        $command = (string) ($item['command'] ?? '');
-        $unlocks = array_values(array_filter(
-            \is_array($item['unlocks'] ?? null) ? $item['unlocks'] : [],
-            static fn (mixed $u): bool => \is_string($u) && $u !== '',
-        ));
-
-        // THREE STATES, NOT TWO. This column used to be «button or Installed», and the moment a third
-        // reason to withhold the button appeared — an app with nothing that can authorize the act — the
-        // false branch put «Installed» next to a capability that is NOT installed. Caught in the browser
-        // on the same day it was written: the AVAILABLE group read «Installed» down its whole column
-        // (greenhouse decisions/0289).
-        //
-        // So the row says which of the three it is. A dash is not an option: the reason lives in the
-        // notice above the table, and repeating it twelve times is the noise `decisions/0250` removed.
-        $act = match (true) {
-            $key === '' => '',
-            // THE BUTTON NAMES WHAT IT INSTALLS. «Install» alone, seven times in a column, cannot be
-            // misread only because of where it sits; with the package in it, it cannot be misread at all.
-            $offerToEnable => '<button type="button" class="mui-btn mui-btn--sm admin-enable" data-capability="' . Html::escape($key) . '"'
-                . ($command !== '' ? ' data-command="' . Html::escape($command) . '"' : '') . '>'
-                . Html::escape(\sprintf($this->catalog->tr('capabilities.install'), $key)) . '</button>'
-                . '<span class="admin-enable-said" hidden></span>',
-            $installed => '<span class="admin-capabilities__done">' . Html::escape($this->catalog->tr('capabilities.done')) . '</span>',
-            default => '<span class="admin-capabilities__from-terminal">' . Html::escape($this->catalog->tr('capabilities.from_terminal')) . '</span>',
+        [$script, $labels] = match ($action) {
+            'check' => [self::FRAMEWORK_CHECKER, ['{WORKING}' => 'working', '{FAILED}' => 'failed', '{UNREACHABLE}' => 'unreachable']],
+            'apply' => [self::FRAMEWORK_APPLIER, ['{WORKING}' => 'applying', '{REFUSED}' => 'refused', '{DONE}' => 'applied']],
+            default => throw new \InvalidArgumentException('Unknown framework action.'),
         };
 
-        return '<tr data-capability="' . Html::escape($key) . '">'
-            . '<td><code class="admin-capabilities__name">' . Html::escape($key) . '</code></td>'
-            . '<td class="admin-capabilities__what">' . ($title !== '' ? Html::escape($title) : '')
-            . ($unlocks !== [] ? '<span class="admin-capabilities__unlocks">' . Html::escape($this->join($unlocks)) . '</span>' : '')
-            . '</td>'
-            . '<td class="admin-capabilities__act">' . $act . '</td>'
-            . '</tr>';
+        return strtr($script, ['{ENDPOINT}' => Html::escape($this->settings->route . '/framework/' . $action)]
+            + array_map(fn (string $key): string => Html::escape($this->catalog->tr('house.update.' . $key)), $labels));
     }
 
     /**
@@ -921,21 +722,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      * HEADER because that is where the operation's ceremony reads it — sent in the body it looks like a
      * first call and answers 428 forever (greenhouse decisions/0289).
      */
-    private function frameworkApplier(): string
-    {
-        return str_replace(
-            ['{ENDPOINT}', '{WORKING}', '{REFUSED}', '{DONE}'],
-            [
-                Html::escape($this->settings->route . '/framework/apply'),
-                Html::escape($this->catalog->tr('house.update.applying')),
-                Html::escape($this->catalog->tr('house.update.refused')),
-                Html::escape($this->catalog->tr('house.update.applied')),
-            ],
-            self::FRAMEWORK_APPLIER,
-        );
-    }
-
-    /** Asks, confirms, then reloads — because what it did is server-rendered, like the check's answer. */
     private const string FRAMEWORK_APPLIER = <<<'HTML'
         <script>
         (() => {
@@ -974,27 +760,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         HTML;
 
     /**
-     * The one script this section ships: the button that presses the verb.
-     *
-     * It is emitted only when there is a button for it to bind to, for the same reason the capability
-     * enabler is — a script whose hooks the server did not print is bytes on the wire that can never
-     * run (greenhouse decisions/0289).
-     */
-    private function frameworkChecker(): string
-    {
-        return str_replace(
-            ['{ENDPOINT}', '{WORKING}', '{FAILED}', '{UNREACHABLE}'],
-            [
-                Html::escape($this->settings->route . '/framework/check'),
-                Html::escape($this->catalog->tr('house.update.working')),
-                Html::escape($this->catalog->tr('house.update.failed')),
-                Html::escape($this->catalog->tr('house.update.unreachable')),
-            ],
-            self::FRAMEWORK_CHECKER,
-        );
-    }
-
-    /**
      * Asks, then reloads — because the ANSWER is server-rendered.
      *
      * It could paint the table itself from the JSON, and that would be a second renderer for one fact:
@@ -1027,80 +792,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         </script>
         HTML;
 
-    /**
-     * The client half of the panel's first MUTATING act, and it is small on purpose.
-     *
-     * It does not run the capability install — `capabilities:enable` does, over its own governed surface. What
-     * this does is present the ceremony that operation already demands: the first POST answers `428` with a
-     * confirmation token, and only a second POST carrying that token proceeds. A human sees what they are about
-     * to authorise and says yes; the panel never decides on their behalf.
-     *
-     * Delegated from the document, so it survives a section re-render without rebinding. Inline and dependency-
-     * free: this package ships no JavaScript bundle, and one button is not a reason to start.
-     *
-     * The endpoint is the PANEL'S, mounted beside the panel's page and carrying the panel's middleware. It used
-     * to be the app's global operations surface, which a fresh app does not expose — so the button answered 404
-     * in precisely the house it exists for (greenhouse decisions/0248). A 404 now means this app has no
-     * `capabilities:enable` at all, and the honest thing to say is the command already printed beside the
-     * button — not a retry.
-     */
-    private function capabilityEnabler(): string
-    {
-        // THE PANEL'S OWN ROUTE, not the app's global operations surface. Reaching
-        // `capabilities:enable` there requires the app to name it in `config/http.php`, and a fresh
-        // app names nothing — so this button answered 404 in exactly the house it was built for
-        // (greenhouse decisions/0248). The panel mounts what its button needs, behind its own gate.
-        return str_replace('{ENDPOINT}', Html::escape($this->settings->route . '/capabilities/enable'), self::CAPABILITY_ENABLER);
-    }
-
-    private const string CAPABILITY_ENABLER = <<<'HTML'
-        <script>
-        (() => {
-          if (window.__milpaAdminEnable) { return; }
-          window.__milpaAdminEnable = true;
-          // THE TOKEN TRAVELS AS A HEADER, which is where the operation's ceremony reads it. It was
-          // sent in the body here, so the second POST looked like a first one and answered 428 with a
-          // fresh token — forever. Nobody could see it: the endpoint 404'd before this step was ever
-          // reached (greenhouse decisions/0248).
-          const post = (body, token) => fetch('{ENDPOINT}', {
-            method: 'POST',
-            headers: Object.assign(
-              { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-              token ? { 'Confirm-Token': token } : {},
-            ),
-            credentials: 'same-origin',
-            body: JSON.stringify(body),
-          });
-          document.addEventListener('click', async (event) => {
-            const button = event.target.closest('.admin-enable');
-            if (!button) { return; }
-            const capability = button.dataset.capability;
-            const said = button.nextElementSibling;
-            const say = (text) => { if (said) { said.textContent = ' ' + text; said.hidden = false; } };
-            button.disabled = true;
-            try {
-              const asked = await post({ capability });
-              if (asked.status === 404) { say('this app has no installer — use the command shown'); button.disabled = false; return; }
-              const answer = await asked.json();
-              if (answer.requires_confirmation && answer.confirm_token) {
-                if (!window.confirm('Install ' + capability + '? It downloads code that will run inside this app.')) {
-                  say('cancelled'); button.disabled = false; return;
-                }
-                const done = await post({ capability }, answer.confirm_token);
-                const result = await done.json();
-                say(done.ok && (result.ok ?? true) ? 'installed — reload to see it' : (result.error || 'refused'));
-                return;
-              }
-              say(asked.ok ? 'installed — reload to see it' : (answer.error || 'refused'));
-            } catch (failure) {
-              say('could not reach the operation');
-              button.disabled = false;
-            }
-          });
-        })();
-        </script>
-        HTML;
-
     private function routes(StateSnapshot $state): string
     {
         $data = $state->data;
@@ -1108,11 +799,11 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('routes.heading')) . '</h2>'];
 
         if (($data['kernel'] ?? false) !== true) {
-            $out[] = $this->notice($this->catalog->tr('routes.no_kernel'));
+            $out[] = PanelHtml::notice($this->catalog->tr('routes.no_kernel'));
         }
 
         if ($rows === []) {
-            $out[] = $this->notice($this->catalog->tr('routes.empty'));
+            $out[] = PanelHtml::notice($this->catalog->tr('routes.empty'));
 
             return implode("\n", $out);
         }
@@ -1132,7 +823,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
                 . '<td>' . Html::escape((string) ($row['plugin'] ?? '')) . '</td>'
                 . '</tr>';
         }
-        $out[] = $this->table(['col.method', 'col.path', 'col.route', 'col.handler', 'col.middleware', 'col.plugin'], $cells);
+        $out[] = PanelHtml::table($this->catalog, ['col.method', 'col.path', 'col.route', 'col.handler', 'col.middleware', 'col.plugin'], $cells);
 
         return implode("\n", $out);
     }
@@ -1146,11 +837,11 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             . Html::escape($this->catalog->tr('stack.download')) . '</a></p>';
 
         if (($data['kernel'] ?? false) !== true) {
-            $out[] = $this->notice($this->catalog->tr('stack.no_kernel'));
+            $out[] = PanelHtml::notice($this->catalog->tr('stack.no_kernel'));
         }
 
         if ($rows === []) {
-            $out[] = $this->notice($this->catalog->tr('stack.empty'));
+            $out[] = PanelHtml::notice($this->catalog->tr('stack.empty'));
 
             return implode("\n", $out);
         }
@@ -1181,70 +872,56 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             StackReader::CONFLICT, StackReader::OCCUPIED => 'mui-badge mui-badge--danger',
             default => 'mui-badge',
         };
-        $stateKey = \in_array($state, ['up', 'down', StackReader::CONFLICT, StackReader::OCCUPIED], true) ? 'stack.state.' . $state : 'stack.state.unknown';
-        $probePort = $row['probePort'] ?? null;
-        $probe = \is_int($probePort)
-            ? $this->catalog->tr('stack.probe', (string) ($row['probeHost'] ?? ''), (string) $probePort)
+        $stateKey = $badge === 'mui-badge' ? 'stack.state.unknown' : 'stack.state.' . $state;
+        $probe = \is_int($row['probePort'] ?? null)
+            ? $this->catalog->tr('stack.probe', (string) ($row['probeHost'] ?? ''), (string) $row['probePort'])
             : $this->catalog->tr('stack.no_probe');
         $summary = (string) ($row['summary'] ?? '');
         $name = (string) ($row['name'] ?? '');
+        $env = PanelHtml::rows($row['env'] ?? null);
 
-        $out = ['<article class="mui-card admin-panel admin-stack__service">'];
-        $out[] = self::panelHeader(Html::escape($name)
-            . ' <span class="' . $badge . '">' . Html::escape($this->catalog->tr($stateKey)) . '</span>'
-            . ' <small class="admin-stack__probe">' . Html::escape($probe) . '</small>');
-        $out[] = '<div class="mui-card__body admin-panel__body">';
-        if ($state === StackReader::CONFLICT) {
-            $others = \is_array($row['conflictsWith'] ?? null) ? array_values(array_filter($row['conflictsWith'], 'is_string')) : [];
-            $out[] = $this->notice($this->catalog->tr('stack.conflict', $name, $this->join($others)), 'danger');
-        }
-        // OCCUPIED IS NOT UP: the port answers, but not as the service declared it must — an unrelated app
-        // took it, and a green badge there sent the operator to a hub that was not running (greenhouse
-        // decisions/0504). What it answered is said, because «something else» is what to go and find.
-        if ($state === StackReader::OCCUPIED) {
-            $answered = \is_int($row['answered'] ?? null) ? 'HTTP ' . $row['answered'] : $this->catalog->tr('stack.no_http');
-            $out[] = $this->notice($this->catalog->tr('stack.occupied', (string) ($row['probePort'] ?? ''), $name, $answered), 'danger');
-        }
-        if ($summary !== '') {
-            $out[] = '<p class="admin-stack__summary">' . Html::escape($summary) . '</p>';
-        }
-        // DOWN WITHOUT A VERB IS A DEAD END. The panel had the compose fragment and a download and no
-        // instruction: somebody saw red and had nowhere to go. It says the command now — and does not
-        // run it. Starting containers on a person's machine because they opened a page is authority
-        // this panel does not have, and the boundary is the same one that makes installing a
-        // capability ask first (greenhouse decisions/0252).
-        if ($state === 'down') {
-            $out[] = '<p class="admin-stack__bring-up">' . Html::escape($this->catalog->tr('stack.bring_up'))
-                . ' <kbd class="mui-kbd">' . Html::escape(\sprintf('docker compose up -d %s', $name)) . '</kbd></p>';
-        }
-        $out[] = '<dl class="admin-stack__facts">'
-            . '<dt>' . Html::escape($this->catalog->tr('col.image')) . '</dt><dd><code>' . Html::escape((string) ($row['image'] ?? '')) . '</code></dd>'
-            . '<dt>' . Html::escape($this->catalog->tr('col.ports')) . '</dt><dd>' . $this->codes($row['ports'] ?? null) . '</dd>'
-            . '<dt>' . Html::escape($this->catalog->tr('col.volumes')) . '</dt><dd>' . $this->codes($row['volumes'] ?? null) . '</dd>'
-            . '<dt>' . Html::escape($this->catalog->tr('col.command')) . '</dt><dd>' . $this->codes($row['command'] ?? null) . '</dd>'
-            . '</dl>';
+        return implode("\n", array_filter([
+            '<article class="mui-card admin-panel admin-stack__service">',
+            self::panelHeader(Html::escape($name)
+                . ' <span class="' . $badge . '">' . Html::escape($this->catalog->tr($stateKey)) . '</span>'
+                . ' <small class="admin-stack__probe">' . Html::escape($probe) . '</small>'),
+            '<div class="mui-card__body admin-panel__body">',
+            $this->serviceNotice($state, $name, $row),
+            $summary === '' ? '' : '<p class="admin-stack__summary">' . Html::escape($summary) . '</p>',
+            $state !== 'down' ? '' : '<p class="admin-stack__bring-up">' . Html::escape($this->catalog->tr('stack.bring_up'))
+                . ' <kbd class="mui-kbd">' . Html::escape('docker compose up -d ' . $name) . '</kbd></p>',
+            '<dl class="admin-stack__facts">'
+                . '<dt>' . Html::escape($this->catalog->tr('col.image')) . '</dt><dd><code>' . Html::escape((string) ($row['image'] ?? '')) . '</code></dd>'
+                . implode('', array_map(fn (string $key): string => '<dt>' . Html::escape($this->catalog->tr('col.' . $key))
+                    . '</dt><dd>' . $this->codes($row[$key] ?? null) . '</dd>', ['ports', 'volumes', 'command']))
+                . '</dl>',
+            '<h4 class="mui-h4">' . Html::escape($this->catalog->tr('col.env')) . '</h4>',
+            $env === [] ? PanelHtml::notice($this->catalog->tr('none'))
+                : PanelHtml::table($this->catalog, ['col.name', 'col.source', 'col.value'], array_map($this->envRow(...), $env)),
+            '<p class="admin-stack__declared">' . Html::escape($this->catalog->tr('stack.declared_by', (string) ($row['plugin'] ?? ''))) . '</p>',
+            '<h4 class="mui-h4">' . Html::escape($this->catalog->tr('stack.compose')) . '</h4>',
+            '<pre class="admin-compose"><code>' . Html::escape((string) ($row['compose'] ?? '')) . '</code></pre>',
+            '</div></article>',
+        ]));
+    }
 
-        $out[] = '<h4 class="mui-h4">' . Html::escape($this->catalog->tr('col.env')) . '</h4>';
-        $env = \is_array($row['env'] ?? null) ? $row['env'] : [];
-        if ($env === []) {
-            $out[] = $this->notice($this->catalog->tr('none'));
-        } else {
-            $cells = [];
-            foreach ($env as $var) {
-                if (!\is_array($var)) {
-                    continue;
-                }
-                $cells[] = $this->envRow($var);
-            }
-            $out[] = $this->table(['col.name', 'col.source', 'col.value'], $cells);
-        }
-
-        $out[] = '<p class="admin-stack__declared">' . Html::escape($this->catalog->tr('stack.declared_by', (string) ($row['plugin'] ?? ''))) . '</p>';
-        $out[] = '<h4 class="mui-h4">' . Html::escape($this->catalog->tr('stack.compose')) . '</h4>';
-        $out[] = '<pre class="admin-compose"><code>' . Html::escape((string) ($row['compose'] ?? '')) . '</code></pre>';
-        $out[] = '</div></article>';
-
-        return implode("\n", $out);
+    /** @param array<mixed> $row */
+    private function serviceNotice(string $state, string $name, array $row): string
+    {
+        return match ($state) {
+            StackReader::CONFLICT => PanelHtml::notice($this->catalog->tr(
+                'stack.conflict',
+                $name,
+                $this->catalog->join(PanelHtml::strings($row['conflictsWith'] ?? null)),
+            ), 'danger'),
+            StackReader::OCCUPIED => PanelHtml::notice($this->catalog->tr(
+                'stack.occupied',
+                (string) ($row['probePort'] ?? ''),
+                $name,
+                \is_int($row['answered'] ?? null) ? 'HTTP ' . $row['answered'] : $this->catalog->tr('stack.no_http'),
+            ), 'danger'),
+            default => '',
+        };
     }
 
     /**
@@ -1325,7 +1002,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             return null;
         }
 
-        return $this->notice(($data['why'] ?? '') === DevToolsSource::WHY_KERNEL
+        return PanelHtml::notice(($data['why'] ?? '') === DevToolsSource::WHY_KERNEL
             ? $this->catalog->tr('devtools.no_kernel')
             : $this->catalog->tr('devtools.no_agent', $this->source($data)));
     }
@@ -1351,30 +1028,13 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      */
     private function devtoolsSessions(array $block, string $source): string
     {
-        $out = ['<h3 class="mui-h3">' . Html::escape($this->catalog->tr('devtools.sessions')) . '</h3>'];
-        $error = $block['error'] ?? null;
-        if (\is_string($error)) {
-            $out[] = $this->notice($this->catalog->tr('devtools.sessions.error', $error), 'danger');
-            $out[] = $this->ledgerHint($source, $block);
+        $rows = PanelHtml::rows($block['rows'] ?? null);
 
-            return implode("\n", $out);
-        }
-        $rows = \is_array($block['rows'] ?? null) ? array_values(array_filter($block['rows'], 'is_array')) : [];
-        if ($rows === []) {
-            $out[] = $this->notice($this->catalog->tr('devtools.sessions.empty'));
-            $out[] = $this->ledgerHint($source, $block);
-
-            return implode("\n", $out);
-        }
-
-        $cells = [];
-        foreach ($rows as $row) {
-            $cells[] = $this->sessionRow($row);
-        }
-        $out[] = $this->table(['col.session', 'col.state', 'col.goal', 'col.mode', 'col.tokens', 'col.pending'], $cells);
-        $out[] = $this->ledgerHint($source, $block);
-
-        return implode("\n", $out);
+        return $this->devtoolsBlock('sessions', $block, $rows === [], fn (): string => PanelHtml::table(
+            $this->catalog,
+            ['col.session', 'col.state', 'col.goal', 'col.mode', 'col.tokens', 'col.pending'],
+            array_map($this->sessionRow(...), $rows),
+        )) . "\n" . $this->ledgerHint($source, $block);
     }
 
     /**
@@ -1431,76 +1091,85 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      */
     private function devtoolsDebt(array $block): string
     {
-        $out = ['<h3 class="mui-h3">' . Html::escape($this->catalog->tr('devtools.debt')) . '</h3>'];
-        $out[] = '<p class="admin-devtools__hint">' . Html::escape($this->catalog->tr('devtools.debt.hint')) . '</p>';
-        $error = $block['error'] ?? null;
-        if (\is_string($error)) {
-            $out[] = $this->notice($this->catalog->tr('devtools.debt.error', $error), 'danger');
+        $rows = PanelHtml::rows($block['kinds'] ?? null);
 
-            return implode("\n", $out);
-        }
-        if (($block['total'] ?? 0) === 0) {
-            $out[] = $this->notice($this->catalog->tr('devtools.debt.empty'));
-        }
+        return $this->devtoolsBlock('debt', $block, ($block['total'] ?? 0) === 0, fn (): string => PanelHtml::table(
+            $this->catalog,
+            ['col.kind', 'col.count', 'col.sessions'],
+            array_map($this->debtRow(...), $rows),
+        ));
+    }
 
-        $cells = [];
-        foreach (\is_array($block['kinds'] ?? null) ? $block['kinds'] : [] as $kind) {
-            if (!\is_array($kind)) {
-                continue;
-            }
-            $sessions = \is_array($kind['sessions'] ?? null) ? array_values(array_filter($kind['sessions'], 'is_string')) : [];
-            $links = [];
-            foreach ($sessions as $session) {
-                $links[] = '<a href="' . Html::escape($this->sessionUrl($session)) . '"><code>' . Html::escape($session) . '</code></a>';
-            }
-            $name = (string) ($kind['kind'] ?? '');
-            $gloss = $this->catalog->has('devtools.debt.kind.' . $name) ? '<br><small>' . Html::escape($this->catalog->tr('devtools.debt.kind.' . $name)) . '</small>' : '';
-            $cells[] = '<tr>'
-                . '<td><code>' . Html::escape($name) . '</code>' . $gloss . '</td>'
-                . '<td>' . (int) ($kind['count'] ?? 0) . '</td>'
-                . '<td>' . ($links === [] ? Html::escape($this->catalog->tr('none')) : implode(' ', $links)) . '</td>'
-                . '</tr>';
-        }
-        $out[] = $this->table(['col.kind', 'col.count', 'col.sessions'], $cells);
+    /** @param array<string, mixed> $kind */
+    private function debtRow(array $kind): string
+    {
+        $name = (string) ($kind['kind'] ?? '');
+        $gloss = $this->catalog->has('devtools.debt.kind.' . $name)
+            ? '<br><small>' . Html::escape($this->catalog->tr('devtools.debt.kind.' . $name)) . '</small>' : '';
+        $links = array_map($this->sessionLink(...), PanelHtml::strings($kind['sessions'] ?? null));
 
-        return implode("\n", $out);
+        return '<tr><td><code>' . Html::escape($name) . '</code>' . $gloss . '</td>'
+            . '<td>' . (int) ($kind['count'] ?? 0) . '</td>'
+            . '<td>' . ($links === [] ? Html::escape($this->catalog->tr('none')) : implode(' ', $links)) . '</td></tr>';
+    }
+
+    /** @param array<string, mixed> $block */
+    private function devtoolsEvidence(array $block): string
+    {
+        $items = PanelHtml::rows($block['items'] ?? null);
+
+        return $this->devtoolsBlock('evidence', $block, $items === [], fn (): string => PanelHtml::table(
+            $this->catalog,
+            ['col.time', 'col.session', 'col.kind', 'col.reference'],
+            array_map($this->evidenceRow(...), $items),
+        ));
+    }
+
+    /** @param array<string, mixed> $item */
+    private function evidenceRow(array $item): string
+    {
+        $todo = self::detail($item['todo'] ?? null);
+        $detail = self::detail($item['detail'] ?? null);
+
+        return '<tr><td>' . $this->time($item['when'] ?? null) . '</td>'
+            . '<td>' . $this->sessionLink((string) ($item['session'] ?? '')) . '</td>'
+            . '<td><code>' . Html::escape((string) ($item['kind'] ?? '')) . '</code></td>'
+            . '<td><code>' . Html::escape((string) ($item['reference'] ?? '')) . '</code>'
+            . ($todo === '' ? '' : ' <small>' . Html::escape($this->catalog->tr('devtools.evidence.todo', $todo)) . '</small>')
+            . ($detail === '' ? '' : ' <small>' . Html::escape($detail) . '</small>') . '</td></tr>';
+    }
+
+    private static function detail(mixed $value): string
+    {
+        return \is_string($value) ? $value : '';
+    }
+
+    private function sessionLink(string $id): string
+    {
+        return '<a href="' . Html::escape($this->sessionUrl($id)) . '"><code>' . Html::escape($id) . '</code></a>';
     }
 
     /**
+     * A read failure has its own notice, never the empty state. Even at zero debt
+     * the table remains visible so the categories and session counts have a home.
+     *
      * @param array<string, mixed> $block
+     * @param callable(): string   $table
      */
-    private function devtoolsEvidence(array $block): string
+    private function devtoolsBlock(string $section, array $block, bool $empty, callable $table): string
     {
-        $out = ['<h3 class="mui-h3">' . Html::escape($this->catalog->tr('devtools.evidence')) . '</h3>'];
-        $out[] = '<p class="admin-devtools__hint">' . Html::escape($this->catalog->tr('devtools.evidence.hint')) . '</p>';
+        $key = 'devtools.' . $section;
         $error = $block['error'] ?? null;
-        if (\is_string($error)) {
-            $out[] = $this->notice($this->catalog->tr('devtools.evidence.error', $error), 'danger');
 
-            return implode("\n", $out);
-        }
-        $items = \is_array($block['items'] ?? null) ? array_values(array_filter($block['items'], 'is_array')) : [];
-        if ($items === []) {
-            $out[] = $this->notice($this->catalog->tr('devtools.evidence.empty'));
-
-            return implode("\n", $out);
-        }
-
-        $cells = [];
-        foreach ($items as $item) {
-            $todo = \is_string($item['todo'] ?? null) && $item['todo'] !== '' ? ' <small>' . Html::escape($this->catalog->tr('devtools.evidence.todo', $item['todo'])) . '</small>' : '';
-            $detail = \is_string($item['detail'] ?? null) && $item['detail'] !== '' ? ' <small>' . Html::escape($item['detail']) . '</small>' : '';
-            $session = (string) ($item['session'] ?? '');
-            $cells[] = '<tr>'
-                . '<td>' . $this->time($item['when'] ?? null) . '</td>'
-                . '<td><a href="' . Html::escape($this->sessionUrl($session)) . '"><code>' . Html::escape($session) . '</code></a></td>'
-                . '<td><code>' . Html::escape((string) ($item['kind'] ?? '')) . '</code></td>'
-                . '<td><code>' . Html::escape((string) ($item['reference'] ?? '')) . '</code>' . $todo . $detail . '</td>'
-                . '</tr>';
-        }
-        $out[] = $this->table(['col.time', 'col.session', 'col.kind', 'col.reference'], $cells);
-
-        return implode("\n", $out);
+        return implode("\n", array_filter([
+            '<h3 class="mui-h3">' . Html::escape($this->catalog->tr($key)) . '</h3>',
+            $section === 'sessions' ? '' : '<p class="admin-devtools__hint">' . Html::escape($this->catalog->tr($key . '.hint')) . '</p>',
+            match (true) {
+                \is_string($error) => PanelHtml::notice($this->catalog->tr($key . '.error', $error), 'danger'),
+                $empty => PanelHtml::notice($this->catalog->tr($key . '.empty')) . ($section === 'debt' ? "\n" . $table() : ''),
+                default => $table(),
+            },
+        ]));
     }
 
     /**
@@ -1514,7 +1183,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     {
         $out = ['<h3 class="mui-h3">' . Html::escape($this->catalog->tr('devtools.log')) . '</h3>'];
         if (($log['declared'] ?? false) !== true) {
-            $out[] = $this->notice($this->catalog->tr('devtools.log.undeclared'));
+            $out[] = PanelHtml::notice($this->catalog->tr('devtools.log.undeclared'));
 
             return implode("\n", $out);
         }
@@ -1526,16 +1195,16 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
                 DevToolsSource::LOG_OUTSIDE => 'devtools.log.outside',
                 default => 'devtools.log.unreadable',
             };
-            $out[] = $this->notice($this->catalog->tr($key, $path), 'danger');
+            $out[] = PanelHtml::notice($this->catalog->tr($key, $path), 'danger');
             if (!\is_string($log['root'] ?? null)) {
-                $out[] = $this->notice($this->catalog->tr('devtools.log.no_root'), 'warning');
+                $out[] = PanelHtml::notice($this->catalog->tr('devtools.log.no_root'), 'warning');
             }
 
             return implode("\n", $out);
         }
-        $lines = \is_array($log['lines'] ?? null) ? array_values(array_filter($log['lines'], 'is_string')) : [];
+        $lines = PanelHtml::strings($log['lines'] ?? null);
         if ($lines === []) {
-            $out[] = $this->notice($this->catalog->tr('devtools.log.empty', $path));
+            $out[] = PanelHtml::notice($this->catalog->tr('devtools.log.empty', $path));
 
             return implode("\n", $out);
         }
@@ -1573,12 +1242,12 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             return implode("\n", $out);
         }
         if (\is_string($error)) {
-            $out[] = $this->notice($this->catalog->tr('devtools.sessions.error', $error), 'danger');
+            $out[] = PanelHtml::notice($this->catalog->tr('devtools.sessions.error', $error), 'danger');
 
             return implode("\n", $out);
         }
         if (($data['found'] ?? false) !== true || $session === null) {
-            $out[] = $this->notice($this->catalog->tr('devtools.session.unknown', $id));
+            $out[] = PanelHtml::notice($this->catalog->tr('devtools.session.unknown', $id));
             $out[] = $this->ledgerHint($this->source($data), $data);
 
             return implode("\n", $out);
@@ -1589,9 +1258,9 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $unreadable = $data['unreadable'] ?? 0;
         $out[] = '<p class="admin-devtools__hint">' . Html::escape($this->catalog->tr('devtools.timeline.hint', $this->source($data))
             . (\is_int($unreadable) && $unreadable > 0 ? ' · ' . $this->catalog->tr('devtools.ledger.unreadable', (string) $unreadable) : '')) . '</p>';
-        $events = \is_array($data['events'] ?? null) ? array_values(array_filter($data['events'], 'is_array')) : [];
+        $events = PanelHtml::rows($data['events'] ?? null);
         if ($events === []) {
-            $out[] = $this->notice($this->catalog->tr('devtools.timeline.empty'));
+            $out[] = PanelHtml::notice($this->catalog->tr('devtools.timeline.empty'));
 
             return implode("\n", $out);
         }
@@ -1604,7 +1273,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
                 . '<td>' . Html::escape((string) ($event['detail'] ?? '')) . '</td>'
                 . '</tr>';
         }
-        $out[] = $this->table(['col.time', 'col.event', 'col.detail'], $cells);
+        $out[] = PanelHtml::table($this->catalog, ['col.time', 'col.event', 'col.detail'], $cells);
 
         return implode("\n", $out);
     }
@@ -1740,48 +1409,12 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     /** A list of strings as `<code>` chips, or the none glyph. */
     private function codes(mixed $items): string
     {
-        $items = \is_array($items) ? array_values(array_filter($items, 'is_string')) : [];
+        $items = PanelHtml::strings($items);
         if ($items === []) {
             return Html::escape($this->catalog->tr('none'));
         }
 
         return implode(' ', array_map(static fn (string $item): string => '<code>' . Html::escape($item) . '</code>', $items));
-    }
-
-    /**
-     * @param list<string> $columnKeys
-     * @param list<string> $rowsHtml
-     */
-    private function table(array $columnKeys, array $rowsHtml): string
-    {
-        $head = '';
-        foreach ($columnKeys as $key) {
-            $head .= '<th scope="col">' . Html::escape($this->catalog->tr($key)) . '</th>';
-        }
-
-        return '<div class="mui-table-wrap"><table class="mui-table"><thead><tr>' . $head . '</tr></thead><tbody>'
-            . implode('', $rowsHtml)
-            . '</tbody></table></div>';
-    }
-
-    private function notice(string $text, string $tone = 'info'): string
-    {
-        return '<p class="mui-alert mui-alert--' . $tone . ' admin-notice">' . Html::escape($text) . '</p>';
-    }
-
-    /**
-     * «A, B and C» in the catalog's language.
-     *
-     * @param list<string> $items
-     */
-    private function join(array $items): string
-    {
-        if (\count($items) < 2) {
-            return implode('', $items);
-        }
-        $last = array_pop($items);
-
-        return implode(', ', $items) . ' ' . $this->catalog->tr('list.and') . ' ' . $last;
     }
 
     private function envelope(StateSnapshot $state): string

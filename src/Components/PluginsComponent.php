@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Components;
 
+use Milpa\Admin\Data\CapabilityFilters;
 use Milpa\Admin\Data\PluginsSource;
 use Milpa\Live\Contracts\Component\ComponentDefinitionInterface;
 use Milpa\Live\ValueObjects\ComponentContext;
@@ -39,7 +40,7 @@ final class PluginsComponent implements ComponentDefinitionInterface
     }
 
     /**
-     * The contract: no props, a read-only state, and ONE action that is a button for an operation.
+     * The request query filters the read-only snapshot. The one action invokes an operation.
      *
      * This section showed the capability catalogue and could not enable anything — the panel could look and
      * not install, so an app that declines the agent could see what it might grow and had no way to grow it.
@@ -55,6 +56,7 @@ final class PluginsComponent implements ComponentDefinitionInterface
             name: self::NAME,
             contractVersion: '2',
             summary: 'Every plugin the app declared or installed, and the capabilities it can grow.',
+            propsSchema: ['query' => ['type' => 'array']],
             stateSchema: [
                 'registry' => ['type' => 'boolean'],
                 'plugins' => ['type' => 'array'],
@@ -75,11 +77,16 @@ final class PluginsComponent implements ComponentDefinitionInterface
     /** Mounts with the current snapshot of the plugin registry and the declared list. */
     public function mount(array $props, ComponentContext $context): StateSnapshot
     {
+        $data = $this->source->snapshot();
+        if ($data['capabilities'] !== null) {
+            $data['capabilities'] = CapabilityFilters::apply($data['capabilities'], $props['query'] ?? null);
+        }
+
         return new StateSnapshot(
             componentId: $context->componentId,
             componentName: self::NAME,
             version: '1',
-            data: $this->source->snapshot(),
+            data: $data,
             meta: ['title' => (string) ($props['title'] ?? '')],
         );
     }
