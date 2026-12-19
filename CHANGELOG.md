@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [0.38.2](https://github.com/getmilpa/admin/compare/v0.38.1...v0.38.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* Stream file-backed Dev tools views while preserving the original session events and unreadable line counts.
+* Call the release guard directly and reject incomplete checks or active workflows after timeout.
+
 ## [0.38.1](https://github.com/getmilpa/admin/compare/v0.38.0...v0.38.1) (2026-12-16)
 
 
