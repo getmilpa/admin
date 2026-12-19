@@ -691,6 +691,18 @@ final class Catalog
         return $args === [] ? $message : vsprintf($message, $args);
     }
 
+    /**
+     * Join a list using the conjunction of the requested locale.
+     *
+     * @param list<string> $items
+     */
+    public function join(array $items): string
+    {
+        $last = array_pop($items) ?? '';
+
+        return $items === [] ? $last : implode(', ', $items) . ' ' . $this->tr('list.and') . ' ' . $last;
+    }
+
     /** True when the catalog knows the key — how a section title is told apart from a literal. */
     public function has(string $key): bool
     {

@@ -50,7 +50,7 @@ final class CapabilityInstallerTest extends TestCase
      */
     public function testTheConfirmationTokenIsSentAsAHeaderAndNotInTheBody(): void
     {
-        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/AdminHtmlRenderer.php');
+        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/PluginsPanelScript.php');
 
         self::assertStringContainsString("'Confirm-Token': token", $source);
         self::assertStringNotContainsString('confirm_token: answer.confirm_token', $source, 'the token in the body is a loop, not a confirmation');
@@ -61,7 +61,7 @@ final class CapabilityInstallerTest extends TestCase
      */
     public function testTheButtonPostsToThePanelsOwnEndpoint(): void
     {
-        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/AdminHtmlRenderer.php');
+        $source = (string) file_get_contents(\dirname(__DIR__, 2) . '/src/Rendering/PluginsPanelScript.php');
 
         self::assertStringContainsString("fetch('{ENDPOINT}'", $source);
         self::assertStringNotContainsString("fetch('/capabilities/enable'", $source);

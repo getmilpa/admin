@@ -40,85 +40,67 @@ final class PluginsSource
     /**
      * The plugins table plus, when available, the capability catalogue.
      *
-     * @return array{registry: bool, plugins: list<array{name: string, version: string, type: string, enabled: bool, source: string, class: string|null}>, capabilities: array{installed: list<array<string, mixed>>, available: list<array<string, mixed>>, source: string}|null}
+     * @return array{registry: bool, installable: bool, plugins: list<array{name: string, version: string, type: string, enabled: bool, source: string, class: string|null}>, capabilities: array{installed: list<array<string, mixed>>, available: list<array<string, mixed>>, source: string}|null}
      */
     public function snapshot(): array
     {
         $registry = $this->tryGet(PluginRegistryInterface::class);
-        $declared = $this->tryGet(DeclaredPlugins::class);
-
-        /** @var array<string, PluginRecord> $records */
-        $records = [];
-        if ($registry instanceof PluginRegistryInterface) {
-            foreach ($registry->installed() as $record) {
-                $records[$record->name] = $record;
-            }
-        }
-
-        /** @var array<string, string> $classes class → how the panel learned of it */
-        $classes = [];
-        if ($declared instanceof DeclaredPlugins) {
-            foreach ($declared->classes as $class) {
-                $classes[$class] = 'declared';
-            }
-        }
-        // The instances the kernel actually booted are the truest list: an app that does not go through
-        // ActivePlugins::wire() has no DeclaredPlugins, but it still has a kernel.
-        $kernel = $this->tryGet(Kernel::class);
-        if ($kernel instanceof Kernel) {
-            foreach ($kernel->plugins() as $plugin) {
-                $classes[$plugin::class] ??= 'booted';
-            }
-        }
-
+        $records = $registry instanceof PluginRegistryInterface ? array_column($registry->installed(), null, 'name') : [];
         $rows = [];
-        foreach ($classes as $class => $how) {
+        foreach ($this->classes() as $class => $source) {
             $meta = self::metadata($class);
             $name = $meta['name'] ?? self::shortName($class);
-            $record = $records[$name] ?? null;
+            $rows[] = self::plugin($name, $records[$name] ?? null, $source, $class, $meta);
             unset($records[$name]);
-            $rows[] = [
-                'name' => $name,
-                'version' => $meta['version'] ?? ($record->version ?? ''),
-                'type' => $meta['type'] ?? ($record->type ?? ''),
-                'enabled' => $record->enabled ?? true,
-                'source' => $record->source ?? $how,
-                'class' => $class,
-            ];
         }
         foreach ($records as $record) {
-            $rows[] = [
-                'name' => $record->name,
-                'version' => $record->version,
-                'type' => $record->type,
-                'enabled' => $record->enabled,
-                'source' => $record->source ?? 'installed',
-                'class' => null,
-            ];
+            $rows[] = self::plugin($record->name, $record, 'installed');
         }
         usort($rows, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
 
         return [
             'registry' => $registry instanceof PluginRegistryInterface,
             'plugins' => $rows,
-            // WHETHER THIS APP CAN AUTHORIZE AN INSTALL AT ALL. `capabilities:enable` declares a scope,
-            // so the operation's HTTP ceremony needs a policy to judge the caller; without one it
-            // refuses. Measured in a browser on fresh cattle, the panel offered the button anyway and it
-            // answered `internal_error` (greenhouse decisions/0289).
-            //
-            // Asked HERE, where the container already is, so the renderer never has to reach for a
-            // service and the button and the route read the same fact.
             'installable' => $this->tryGet(OperationHttpPolicy::class) instanceof OperationHttpPolicy,
             'capabilities' => $this->capabilities(),
         ];
     }
 
+    /**
+     * Declarations take precedence. Direct kernel boots still count in a house
+     * that never called ActivePlugins::wire().
+     *
+     * @return array<string, string> Class to discovery source
+     */
+    private function classes(): array
+    {
+        $declared = $this->tryGet(DeclaredPlugins::class);
+        $kernel = $this->tryGet(Kernel::class);
+
+        return array_fill_keys($declared instanceof DeclaredPlugins ? $declared->classes : [], 'declared')
+            + array_fill_keys($kernel instanceof Kernel ? array_map(static fn (object $plugin): string => $plugin::class, $kernel->plugins()) : [], 'booted');
+    }
+
+    /**
+     * @param array{name?: string, version?: string, type?: string} $meta
+     *
+     * @return array{name: string, version: string, type: string, enabled: bool, source: string, class: string|null}
+     */
+    private static function plugin(string $name, ?PluginRecord $record, string $source, ?string $class = null, array $meta = []): array
+    {
+        return [
+            'name' => $name,
+            'version' => $meta['version'] ?? $record->version ?? '',
+            'type' => $meta['type'] ?? $record->type ?? '',
+            'enabled' => $record->enabled ?? true,
+            'source' => $record->source ?? $source,
+            'class' => $class,
+        ];
+    }
+
     private function tryGet(string $id): ?object
     {
-        if (!$this->container->has($id)) {
-            return null;
-        }
-        $service = $this->container->get($id);
+        $service = $this->container->has($id) ? $this->container->get($id) : null;
 
         return \is_object($service) ? $service : null;
     }
@@ -130,16 +112,10 @@ final class PluginsSource
      */
     private static function metadata(string $class): array
     {
-        if (!class_exists($class)) {
-            return [];
-        }
-        $attributes = (new \ReflectionClass($class))->getAttributes(PluginMetadata::class);
-        if ($attributes === []) {
-            return [];
-        }
-        $meta = $attributes[0]->newInstance();
+        $attributes = class_exists($class) ? (new \ReflectionClass($class))->getAttributes(PluginMetadata::class) : [];
+        $meta = ($attributes[0] ?? null)?->newInstance();
 
-        return ['name' => $meta->name, 'version' => $meta->version, 'type' => $meta->type];
+        return $meta === null ? [] : ['name' => $meta->name, 'version' => $meta->version, 'type' => $meta->type];
     }
 
     private static function shortName(string $class): string
