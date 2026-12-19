@@ -23,7 +23,13 @@ namespace Milpa\Admin\Data;
  */
 final class CapabilityFilters
 {
+    /** These are the only status values accepted from a request. */
+    public const STATUSES = ['current', 'ahead', 'ungraduated'];
+
     /**
+     * Count every valid row once, before any filter. A search that yields no matches must still
+     * show how many current versions have evidence in the full catalogue.
+     *
      * Return the requested rows, the active filters and the original choices.
      *
      * @param array<string, mixed> $catalogue
@@ -33,7 +39,8 @@ final class CapabilityFilters
     public static function apply(array $catalogue, mixed $query): array
     {
         $filters = self::filters(\is_array($query) ? $query : []);
-        $choices = ['kind' => [], 'unlocks' => []];
+        $choices = ['kind' => [], 'unlocks' => [], 'status' => self::STATUSES];
+        $counts = ['total' => 0] + array_fill_keys(self::STATUSES, 0);
         foreach (['available', 'installed'] as $group) {
             $items = $catalogue[$group] ?? [];
             $catalogue[$group] = [];
@@ -42,6 +49,8 @@ final class CapabilityFilters
                     continue;
                 }
                 $row = self::row($item);
+                ++$counts['total'];
+                ++$counts[$row['graduation_status']];
                 $choices['kind'][] = $row['kind'];
                 array_push($choices['unlocks'], ...$row['unlocks']);
                 if (self::matches($row, $filters)) {
@@ -49,12 +58,13 @@ final class CapabilityFilters
                 }
             }
         }
-        foreach ($choices as $name => $values) {
+        foreach (['kind', 'unlocks'] as $name) {
+            $values = $choices[$name];
             $choices[$name] = array_values(array_unique($values));
             sort($choices[$name], \SORT_STRING);
         }
 
-        return ['filters' => $filters, 'choices' => $choices] + $catalogue;
+        return compact('filters', 'choices', 'counts') + $catalogue;
     }
 
     /**
@@ -71,6 +81,9 @@ final class CapabilityFilters
             $value = $query[$name] ?? null;
             $filters[$name] = \is_string($value) && mb_check_encoding($value, 'UTF-8') ? trim($value) : '';
         }
+
+        $status = $query['status'] ?? '';
+        $filters['status'] = \in_array($status, self::STATUSES, true) ? $status : '';
 
         return $filters;
     }
@@ -92,7 +105,24 @@ final class CapabilityFilters
         $fields = array_intersect_key($text, array_flip(['package', 'id', 'title', 'graduated', 'latest']));
         $search = implode(' ', [...$fields, $kind, $provenance['publisher'] ?? '', ...$unlocks, ...$evidence]);
 
-        return compact('kind', 'unlocks', 'evidence', 'provenance', 'search') + $text;
+        return ['graduation_status' => self::graduationStatus($text)] + compact('kind', 'unlocks', 'evidence', 'provenance', 'search') + $text;
+    }
+
+    /**
+     * Compare only the two published strings. An installed version or an offer's fallback
+     * version cannot supply the missing manifest or evidence.
+     *
+     * @param array<string, string> $text
+     */
+    private static function graduationStatus(array $text): string
+    {
+        $graduated = $text['graduated'] ?? '';
+
+        return match (true) {
+            trim($graduated) === '' => 'ungraduated',
+            ($text['latest'] ?? '') === $graduated => 'current',
+            default => 'ahead',
+        };
     }
 
     /** @return list<string> */
@@ -108,6 +138,7 @@ final class CapabilityFilters
     private static function matches(array $row, array $filters): bool
     {
         return ($filters['kind'] === '' || $row['kind'] === $filters['kind'])
+            && ($filters['status'] === '' || $row['graduation_status'] === $filters['status'])
             && ($filters['unlocks'] === '' || \in_array($filters['unlocks'], $row['unlocks'], true))
             && ($filters['q'] === '' || mb_stripos($row['search'], $filters['q'], 0, 'UTF-8') !== false);
     }

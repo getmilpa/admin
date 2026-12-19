@@ -34,7 +34,7 @@ final class PluginsPanelScript
                 const form = event.target.closest('[data-marketplace] [data-filters]');
                 if (!form) return;
                 const panel = form.closest('[data-marketplace]');
-                const {q, kind, unlocks} = form.elements;
+                const {q, kind, unlocks, status} = form.elements;
                 const query = q.value.trim().toLowerCase();
                 let total = 0;
                 for (const group of panel.querySelectorAll('tbody[data-state]')) {
@@ -42,6 +42,7 @@ final class PluginsPanelScript
                   for (const row of group.querySelectorAll('tr[data-capability]')) {
                     const data = row.dataset;
                     row.hidden = (kind.value !== '' && kind.value !== data.kind)
+                      || (status.value !== '' && status.value !== data.status)
                       || (unlocks.value !== '' && !JSON.parse(data.unlocks).includes(unlocks.value))
                       || !data.search.toLowerCase().includes(query);
                     if (!row.hidden) visible++;

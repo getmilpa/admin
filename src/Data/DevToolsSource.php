@@ -115,9 +115,6 @@ final class DevToolsSource
     /** The most recent evidence entries the overview lists. */
     private const EVIDENCE_LIMIT = 100;
 
-    /** How much of a plan or a message the timeline shows per row. */
-    private const DETAIL_CHARS = 160;
-
     /** The chunk the log tail reads per seek. */
     private const TAIL_CHUNK = 8192;
 
@@ -172,9 +169,18 @@ final class DevToolsSource
         if ($availability['available']) {
             try {
                 $ledger = $this->ledger();
-                $blocks['sessions'] = $this->guard(fn (): array => $this->sessions($ledger), $blocks['sessions']);
-                $blocks['debt'] = $this->guard(fn (): array => $this->debt($ledger['streams']), $blocks['debt']);
-                $blocks['evidence'] = $this->guard(fn (): array => ['items' => $this->evidence($ledger['streams'])], $blocks['evidence']);
+                $blocks['sessions'] = $this->guard(
+                    fn (): array => ['error' => null, ...$this->sessions($ledger)],
+                    static fn (string $error): array => [...$blocks['sessions'], 'error' => $error],
+                );
+                $blocks['debt'] = $this->guard(
+                    fn (): array => $this->debt($ledger['streams']),
+                    static fn (string $error): array => [...$blocks['debt'], 'error' => $error],
+                );
+                $blocks['evidence'] = $this->guard(
+                    fn (): array => ['error' => null, 'items' => $this->evidence($ledger['streams'])],
+                    static fn (string $error): array => [...$blocks['evidence'], 'error' => $error],
+                );
             } catch (\Throwable $failure) {
                 foreach ($blocks as &$block) {
                     $block['error'] = $failure->getMessage();
@@ -215,14 +221,14 @@ final class DevToolsSource
 
             $rows = [];
             foreach ($stream as $event) {
-                $row = $this->paint($projector, $event);
+                $row = DevToolsTimeline::row($projector, $event);
                 if ($row !== null) {
                     $rows[] = $row;
                 }
             }
 
             return [...$out, 'found' => true, 'row' => $this->row($session, $stream), 'events' => $rows];
-        }, $out);
+        }, static fn (string $error): array => [...$out, 'error' => $error]);
     }
 
     /**
@@ -423,7 +429,7 @@ final class DevToolsSource
             } elseif ($event->type === self::DEBT_EVENT) {
                 ++$debt;
             } elseif ($event->type === 'session.ended') {
-                $because = strtolower(self::str($event->payload['because'] ?? null));
+                $because = strtolower(DevToolsTimeline::field($event->payload, 'because'));
                 $interrupted = $previous === 'session.answer_window_closed' || str_contains($because, 'interrup');
             } elseif ($event->type === self::CLOSURE_EVENT) {
                 $reasons = \is_array($event->payload['reasons'] ?? null) ? $event->payload['reasons'] : [];
@@ -438,12 +444,11 @@ final class DevToolsSource
             default => self::STATE_RUNNING,
         };
 
-        $pending = null;
-        if ($state === self::STATE_WAITING) {
-            $pending = $session->question !== null
-                ? ['reason' => $session->question->reason ?? '', 'question' => $session->question->question]
-                : ['reason' => 'sequence_paused', 'question' => $session->pausedSequence->sequenceId ?? ''];
-        }
+        $pending = match (true) {
+            $state !== self::STATE_WAITING => null,
+            $session->question !== null => ['reason' => $session->question->reason ?? '', 'question' => $session->question->question],
+            default => ['reason' => 'sequence_paused', 'question' => $session->pausedSequence->sequenceId ?? ''],
+        };
 
         $first = $stream[0] ?? null;
         $last = $stream === [] ? null : $stream[\count($stream) - 1];
@@ -460,8 +465,8 @@ final class DevToolsSource
             'events' => \count($stream),
             'debt' => $debt,
             'closure' => $closure,
-            'startedAt' => self::when($first),
-            'lastAt' => self::when($last),
+            'startedAt' => DevToolsTimeline::when($first),
+            'lastAt' => DevToolsTimeline::when($last),
             'lastSeq' => $last->seq ?? 0,
         ];
     }
@@ -521,7 +526,7 @@ final class DevToolsSource
                 $items[] = [
                     'seq' => $event->seq,
                     'session' => $sessionId,
-                    'when' => self::when($event),
+                    'when' => DevToolsTimeline::when($event),
                     'kind' => \is_string($p['kind'] ?? null) ? $p['kind'] : '',
                     'reference' => \is_string($p['reference'] ?? null) ? $p['reference'] : '',
                     'todo' => \is_string($p['todo'] ?? null) ? $p['todo'] : null,
@@ -532,199 +537,6 @@ final class DevToolsSource
         usort($items, static fn (array $a, array $b): int => $b['seq'] <=> $a['seq']);
 
         return \array_slice($items, 0, self::EVIDENCE_LIMIT);
-    }
-
-    /**
-     * One event as a timeline row, or null when nothing paints it.
-     *
-     * The projector goes FIRST and its translation is used as is — one reader of the stream, never a
-     * second one that diverges. Only what it maps to null AND is in {@see self::AUDIT_EVENTS} is painted
-     * here (the class docblock says why the list is bounded).
-     *
-     * @return array{seq: int, when: string|null, kind: string, detail: string, flags: list<string>}|null
-     */
-    private function paint(\Milpa\Agent\SessionProjector $projector, Event $event): ?array
-    {
-        $base = ['seq' => $event->seq, 'when' => self::when($event), 'flags' => []];
-
-        $painted = $projector->project($event);
-        if ($painted !== null) {
-            return [...$base, ...self::flatten($painted)];
-        }
-        if (!\in_array($event->type, self::AUDIT_EVENTS, true)) {
-            return null;
-        }
-
-        $p = $event->payload;
-        $audit = match ($event->type) {
-            'session.started' => ['kind' => 'opened', 'detail' => self::str($p['goal'] ?? null), 'flags' => array_values(array_filter([self::str($p['mode'] ?? null)], static fn (string $f): bool => $f !== ''))],
-            self::DEBT_EVENT => ['kind' => 'debt', 'detail' => self::debtDetail($p)],
-            self::CLOSURE_EVENT => [
-                'kind' => 'closure',
-                'detail' => implode('; ', self::strings($p['reasons'] ?? null)),
-                'flags' => [($p['verified'] ?? false) === true ? 'verified' : 'unverified'],
-            ],
-            'session.trial_run_recorded' => [
-                'kind' => 'trial',
-                'detail' => self::dots([
-                    self::str($p['operation'] ?? null),
-                    self::str($p['exit'] ?? null) !== '' ? 'exit ' . self::str($p['exit'] ?? null) : '',
-                    self::str($p['workspace'] ?? null),
-                ]),
-            ],
-            'session.trial_promoted' => [
-                'kind' => 'trial-promoted',
-                'detail' => self::dots([self::str($p['workspace'] ?? null), implode(', ', self::strings($p['paths'] ?? null))]),
-            ],
-            'session.trial_discarded' => ['kind' => 'trial-discarded', 'detail' => self::str($p['workspace'] ?? null)],
-            'session.operation_executed' => self::operationDetail($p),
-            'session.sequence_paused' => [
-                'kind' => 'sequence-paused',
-                'detail' => self::dots([
-                    self::str($p['sequenceId'] ?? null),
-                    \is_int($p['nextIndex'] ?? null) ? $p['nextIndex'] . '/' . \count(\is_array($p['steps'] ?? null) ? $p['steps'] : []) : '',
-                ]),
-            ],
-            'session.sequence_resumed' => ['kind' => 'sequence-resumed', 'detail' => self::str($p['sequenceId'] ?? null)],
-        };
-
-        return [...$base, ...$audit];
-    }
-
-    /**
-     * An executed operation's row: `operation · executed_by/authorized_by · arguments digest`, each
-     * identity as `principal@source` — `—` where the fact says nobody — and `verified` flagged only
-     * when the executor's observation says it was.
-     *
-     * @param array<string, mixed> $payload
-     *
-     * @return array{kind: string, detail: string, flags: list<string>}
-     */
-    private static function operationDetail(array $payload): array
-    {
-        $executed = \is_array($payload['executed_by'] ?? null) ? $payload['executed_by'] : [];
-        $authorized = \is_array($payload['authorized_by'] ?? null) ? $payload['authorized_by'] : null;
-        $identity = static function (?array $who, string $sourceField): string {
-            if ($who === null) {
-                return '—';
-            }
-            $principal = self::str($who['principal'] ?? null);
-            $source = self::str($who[$sourceField] ?? null);
-
-            return ($principal !== '' ? $principal : '—') . ($source !== '' ? '@' . $source : '');
-        };
-        $digest = self::str($payload['arguments_digest'] ?? null);
-
-        return [
-            'kind' => 'operation',
-            'detail' => self::dots([
-                self::str($payload['operation'] ?? null),
-                $identity($executed, 'source') . '/' . $identity($authorized, 'provenance'),
-                $digest,
-            ]),
-            'flags' => ($executed['verified'] ?? false) === true ? ['verified'] : [],
-        ];
-    }
-
-    /**
-     * A projected event as `kind · detail · flags` — the three things a timeline row shows.
-     *
-     * @param array<string, mixed> $painted
-     *
-     * @return array{kind: string, detail: string, flags: list<string>}
-     */
-    private static function flatten(array $painted): array
-    {
-        $kind = self::str($painted['kind'] ?? null);
-        $card = \is_array($painted['card'] ?? null) ? $painted['card'] : [];
-        $plan = \is_array($painted['plan'] ?? null) ? $painted['plan'] : [];
-        $ended = \is_array($painted['ended'] ?? null) ? $painted['ended'] : [];
-        $activity = \is_array($painted['activity'] ?? null) ? $painted['activity'] : [];
-        $message = \is_array($painted['message'] ?? null) ? $painted['message'] : [];
-        $answered = \is_array($painted['answered'] ?? null) ? $painted['answered'] : [];
-        $flags = [];
-
-        switch ($kind) {
-            case 'card':
-                $from = self::str($card['from'] ?? null);
-                $move = ($from !== '' ? $from . ' → ' : '') . self::str($card['to'] ?? null);
-                $detail = trim(self::str($card['id'] ?? null) . ': ' . self::clip(self::str($card['text'] ?? null)), ': ') . ' [' . $move . ']';
-                if (($card['evidenced'] ?? null) === false) {
-                    $flags[] = 'unverified';
-                }
-
-                break;
-            case 'evidence':
-                $todo = self::str($card['todo'] ?? null);
-                $detail = trim(self::str($card['evidenceKind'] ?? null) . ' ' . self::str($card['reference'] ?? null) . ($todo !== '' ? ' · todo ' . $todo : ''));
-
-                break;
-            case 'plan':
-                $detail = 'v' . self::str($plan['version'] ?? null) . ': ' . self::clip(self::str($plan['text'] ?? null));
-
-                break;
-            case 'open-work':
-                $detail = (string) \count(\is_array($ended['todos'] ?? null) ? $ended['todos'] : []);
-
-                break;
-            case 'transferred':
-                $detail = '→ ' . self::str($ended['to'] ?? null) . ' (' . \count(\is_array($ended['todos'] ?? null) ? $ended['todos'] : []) . ')';
-
-                break;
-            case 'ended':
-                $detail = self::str($ended['because'] ?? null);
-
-                break;
-            case 'waiting':
-                $detail = self::str($ended['question'] ?? null);
-
-                break;
-            case 'answered':
-                $by = \is_array($answered['by'] ?? null) ? self::str($answered['by']['id'] ?? null) : '';
-                $detail = self::str($answered['answer'] ?? null) . ($by !== '' ? ' — ' . $by : '');
-
-                break;
-            case 'message':
-                $detail = self::str($message['from'] ?? null) . ': ' . self::clip(self::str($message['content'] ?? null));
-
-                break;
-            case 'activity':
-                $kind = self::str($activity['state'] ?? null);
-                $detail = self::str($activity['detail'] ?? null);
-                if (($activity['mutating'] ?? false) === true) {
-                    $flags[] = 'mutating';
-                }
-                if (($activity['ok'] ?? true) === false) {
-                    $flags[] = 'failed';
-                }
-
-                break;
-            case 'option-removed':
-                $why = self::str($activity['why'] ?? null);
-                $detail = self::str($activity['detail'] ?? null) . ($why !== '' ? ' (' . $why . ')' : '');
-
-                break;
-            default:
-                $detail = self::str($activity['detail'] ?? null);
-        }
-
-        return ['kind' => $kind, 'detail' => $detail, 'flags' => $flags];
-    }
-
-    /**
-     * A debt signal's row detail: the kind, then its bounded context as `field=value` pairs.
-     *
-     * @param array<string, mixed> $payload
-     */
-    private static function debtDetail(array $payload): string
-    {
-        $pairs = [];
-        foreach (self::strings($payload['context'] ?? null) as $field => $value) {
-            $pairs[] = $field . '=' . $value;
-        }
-        $kind = self::str($payload['signal'] ?? null);
-
-        return $pairs === [] ? $kind : $kind . ' — ' . self::clip(implode(', ', $pairs));
     }
 
     /**
@@ -750,7 +562,7 @@ final class DevToolsSource
             fseek($handle, 0, SEEK_END);
             $position = ftell($handle) ?: 0;
             while ($position > 0 && $newlines <= $max && $read < $bytes) {
-                $size = min(self::TAIL_CHUNK, $position, $bytes - $read);
+                $size = max(1, min(self::TAIL_CHUNK, $position, $bytes - $read));
                 $position -= $size;
                 fseek($handle, $position);
                 $piece = (string) fread($handle, $size);
@@ -777,17 +589,17 @@ final class DevToolsSource
      *
      * @template T of array<string, mixed>
      *
-     * @param callable(): T $read
-     * @param T             $fallback
+     * @param callable(): T       $read
+     * @param callable(string): T $fallback
      *
      * @return T
      */
-    private function guard(callable $read, array $fallback): array
+    private function guard(callable $read, callable $fallback): array
     {
         try {
-            return [...$fallback, ...$read()];
+            return $read();
         } catch (\Throwable $failure) {
-            return [...$fallback, 'error' => $failure->getMessage()];
+            return $fallback($failure->getMessage());
         }
     }
 
@@ -855,42 +667,5 @@ final class DevToolsSource
     private static function under(string $path, string $root): bool
     {
         return $path === $root || str_starts_with($path, rtrim($root, '/') . '/');
-    }
-
-    /** The instant an event was recorded, ISO-8601 in UTC — null for a record that predates the field. */
-    private static function when(?Event $event): ?string
-    {
-        return $event?->recordedAt?->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
-    }
-
-    private static function str(mixed $value): string
-    {
-        return \is_string($value) ? $value : (\is_int($value) ? (string) $value : '');
-    }
-
-    /**
-     * The string entries of a value, keys kept — anything that is not an array of strings is nothing.
-     *
-     * @return array<int|string, string>
-     */
-    private static function strings(mixed $value): array
-    {
-        return \is_array($value) ? array_filter($value, 'is_string') : [];
-    }
-
-    /**
-     * The non-empty parts joined with a middle dot — no dangling separator when a part is missing.
-     *
-     * @param list<string> $parts
-     */
-    private static function dots(array $parts): string
-    {
-        return implode(' · ', array_filter($parts, static fn (string $part): bool => $part !== ''));
-    }
-
-    /** The text cut to {@see self::DETAIL_CHARS} code points with an ellipsis — whole characters, no mbstring. */
-    private static function clip(string $text): string
-    {
-        return preg_match('/^(.{' . (self::DETAIL_CHARS - 1) . '}).+/us', $text, $head) === 1 ? $head[1] . '…' : $text;
     }
 }

@@ -21,6 +21,7 @@ use Milpa\Command\OperationHttpPolicy;
 use Milpa\Console\Http\HttpProjector;
 use Milpa\Console\FileConfirmTokenStore;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Server\MiddlewareInterface;
 use Milpa\Admin\Components\DevToolsComponent;
 use Milpa\Admin\Components\HouseComponent;
 use Milpa\Admin\Components\IdentityComponent;
@@ -83,7 +84,7 @@ use Milpa\Runtime\Http\RouteProviderInterface;
  * loopback-only, and the Settings section and the topbar chip say so (greenhouse decisions/0204).
  */
 #[PluginMetadata(
-    version: '0.38.3', // x-release-please-version
+    version: '0.39.0', // x-release-please-version
     author: 'Rodrigo Vicente - TeamX Agency',
     site: 'https://teamx.agency',
     name: 'Admin',
@@ -265,7 +266,7 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
 
         return [
             ...$this->governedRoutes($route, $middleware),
-            // THE UPDATE CHECK, at this level and not inside `installerRoute()`, because that method
+            // THE UPDATE CHECK, at this level outside `governedRoutes()`, because that method
             // returns nothing at all when `milpa/app-runtime` is absent — and asking the registry which
             // framework release is newest needs no operation, no capability and no identity package.
             // It changes nothing about the house: it writes two caches under `storage/` and reports.
@@ -390,199 +391,85 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
     }
 
     /**
-     * The route the panel's own Install button posts to, when this app has an operation to install with.
+     * Mount just the two governed operations behind the panel's middleware (0248, 0297).
      *
-     * The panel listed what a house could grow and offered a button that answered 404: reaching
-     * `capabilities:enable` over HTTP requires the APP to name it in `config/http.php`, and a fresh
-     * app names nothing. Mounting it here keeps that opt-in untouched — nothing else becomes
-     * reachable — and carries the panel's own middleware, so who may install is exactly who may look
-     * (greenhouse decisions/0248).
+     * Registration is independent. A house with one operation does not expose the other,
+     * and the read-only update check remains available without either. Both writes must
+     * use the host's policy and its confirmation store, including after a failed attempt.
      *
-     * Absent `milpa/app-runtime` there is no such operation and no route: the panel still lists what
-     * it can see and still prints the command, which is what it did before.
-     *
-     * @param list<class-string> $middleware
-     *
-     * @return list<Route>
-     */
-    /**
-     * The two governed buttons' routes: installing a capability, and applying a newer framework.
-     *
-     * One builder for both, because they are the same act with a different operation name — a scoped,
-     * consent-demanding operation projected behind the panel's own door. Two builders would drift, and
-     * the half that drifted would be the refusal (greenhouse decisions/0297).
-     *
-     * @param list<class-string> $middleware
+     * @param list<class-string<MiddlewareInterface>> $middleware
      *
      * @return list<Route>
      */
     private function governedRoutes(string $route, array $middleware): array
     {
         return [
-            ...$this->installerRoute($route, $middleware),
-            ...$this->applierRoute($route, $middleware),
-        ];
-    }
-
-    /**
-     * The apply route, when this app carries the operation that can perform it.
-     *
-     * Absent `milpa/app-runtime` there is no `framework:apply` to project, so there is no route — and
-     * the section asks the same question before offering the button, so the two cannot disagree.
-     *
-     * @param list<class-string> $middleware
-     *
-     * @return list<Route>
-     */
-    private function applierRoute(string $route, array $middleware): array
-    {
-        $operations = 'Milpa\\AppRuntime\\Operations\\FrameworkOperations';
-        $runtime = 'Milpa\\AppRuntime\\Support\\Capabilities';
-
-        if (!class_exists($operations) || !class_exists($runtime) || !class_exists(HttpProjector::class)) {
-            return [];
-        }
-
-        return $this->applierRouteWithAppRuntime($operations, $runtime, $route, $middleware);
-    }
-
-    /**
-     * The same route, once the framework family is known to be installed.
-     *
-     * 🚨 SPLIT OUT SO ITS UNREACHABILITY IS DECLARED RATHER THAN COUNTED. This package does not depend
-     * on `milpa/app-runtime` and does not install it as a dev dependency either: doing so turned six
-     * green tests red on coupling, which is why `FrameworkFacts` names that family by string
-     * (greenhouse decisions/0297). So no test in this suite can execute the body below — not because
-     * nobody wrote one, but because the condition it needs is one this package refuses to create.
-     *
-     * The guard above IS covered, and so is the answer it produces: {@see \Milpa\Admin\Tests\AdminPluginTest}
-     * asserts the exact route list an app without the family gets. What is ignored here is the half
-     * that only a consumer app can run, and `evidence/0561` is where it ran.
-     *
-     * @param string             $operations the class name the guard above proved exists — plain `string`
-     *                                       and not `class-string`, because narrowing by `class_exists`
-     *                                       does not survive a call boundary and phpstan TRUSTS the
-     *                                       narrow `@param`: declaring the stricter type here made the
-     *                                       honest call site the error
-     * @param string             $runtime    likewise
-     * @param list<class-string> $middleware
-     *
-     * @return list<Route>
-     *
-     * @codeCoverageIgnore
-     */
-    private function applierRouteWithAppRuntime(string $operations, string $runtime, string $route, array $middleware): array
-    {
-        $operation = null;
-        /** @var iterable<\Milpa\Command\Operation> $candidates */
-        $candidates = (new $operations())->operations();
-        foreach ($candidates as $candidate) {
-            if ($candidate->name === FrameworkApplier::OPERATION) {
-                $operation = $candidate;
-
-                break;
-            }
-        }
-        if ($operation === null) {
-            return [];
-        }
-
-        $psr17 = new Psr17Factory();
-        $judge = $this->container->has(OperationHttpPolicy::class) ? $this->container->get(OperationHttpPolicy::class) : null;
-        $this->container->registerService(FrameworkApplier::class, new FrameworkApplier(new HttpProjector(
-            [$operation],
-            $this->container,
-            $psr17,
-            $psr17,
-            // The same confirm-token store the installer and the app's own projector use: a token minted
-            // by one ceremony is not a stranger to another.
-            tokens: new FileConfirmTokenStore($runtime::raizDeLaApp() . '/storage/confirm-tokens.json'),
-            policy: $judge instanceof OperationHttpPolicy ? $judge : null,
-        )));
-
-        return [
-            new Route(
-                path: $route . '/framework/apply',
-                methods: HttpMethod::POST,
-                name: FrameworkApplier::ROUTE_NAME,
-                middleware: $middleware,
-                handler: HandlerReference::method(FrameworkApplier::class, 'handle'),
+            ...$this->operationRoute(
+                'Milpa\\AppRuntime\\Operations\\CapabilityOperations',
+                CapabilityInstaller::class,
+                $route . '/capabilities/enable',
+                $middleware,
+            ),
+            ...$this->operationRoute(
+                'Milpa\\AppRuntime\\Operations\\FrameworkOperations',
+                FrameworkApplier::class,
+                $route . '/framework/apply',
+                $middleware,
             ),
         ];
     }
 
     /**
-     * The capability-install route, when this app carries the operation that can perform it.
+     * The providers are optional. Resolve their names only after the application has installed
+     * the runtime. Keep the first matching operation and ignore unrelated commands from the
+     * same provider. A missing command leaves both the route and its service unregistered.
      *
-     * Its docblock was taken by the two methods inserted above it and had to be written again — an
-     * insertion that lands between a docblock and its method leaves the method undocumented and the
-     * docblock describing the wrong thing, and the gate catches only the first half of that.
+     * The projector receives the very policy the application registered (0289). The handler
+     * can still explain a missing judge without granting permission. A confirmation minted
+     * through another surface must reach the same file under the application root.
      *
-     * @param list<class-string> $middleware
+     * @param class-string<CapabilityInstaller|FrameworkApplier> $handler
+     * @param list<class-string<MiddlewareInterface>>            $middleware
      *
      * @return list<Route>
      */
-    private function installerRoute(string $route, array $middleware): array
+    private function operationRoute(string $provider, string $handler, string $path, array $middleware): array
     {
-        // NAMED AS STRINGS, like the capability catalogue this section already reads: `milpa/app-runtime`
-        // is a suggestion and not a dependency, so referencing the classes directly would make static
-        // analysis right to complain that this package does not have them.
-        $operations = 'Milpa\\AppRuntime\\Operations\\CapabilityOperations';
         $runtime = 'Milpa\\AppRuntime\\Support\\Capabilities';
-
-        if (!class_exists($operations) || !class_exists($runtime) || !class_exists(HttpProjector::class)) {
+        if (!class_exists($provider) || !class_exists($runtime) || !class_exists(HttpProjector::class)) {
             return [];
         }
 
-        $operation = null;
-
-        /** @var iterable<\Milpa\Command\Operation> $candidates */
-        $candidates = (new $operations())->operations();
-
-        foreach ($candidates as $candidate) {
-            if ($candidate->name === CapabilityInstaller::OPERATION) {
-                $operation = $candidate;
-
-                break;
+        $commands = new $provider();
+        if (!is_callable([$commands, 'operations'])) {
+            return [];
+        }
+        foreach ($commands->operations() as $operation) {
+            if ($operation->name !== $handler::OPERATION) {
+                continue;
             }
+            $psr17 = new Psr17Factory();
+            $judge = $this->tryGet(OperationHttpPolicy::class);
+            $this->container->registerService($handler, new $handler(new HttpProjector(
+                [$operation],
+                $this->container,
+                $psr17,
+                $psr17,
+                tokens: new FileConfirmTokenStore($runtime::raizDeLaApp() . '/storage/confirm-tokens.json'),
+                policy: $judge instanceof OperationHttpPolicy ? $judge : null,
+            )));
+
+            return [
+                new Route(
+                    path: $path,
+                    methods: HttpMethod::POST,
+                    name: $handler::ROUTE_NAME,
+                    middleware: $middleware,
+                    handler: HandlerReference::method($handler, 'handle'),
+                ),
+            ];
         }
 
-        if ($operation === null) {
-            return [];
-        }
-
-        $psr17 = new Psr17Factory();
-        $judge = $this->container->has(OperationHttpPolicy::class) ? $this->container->get(OperationHttpPolicy::class) : null;
-        $this->container->registerService(CapabilityInstaller::class, new CapabilityInstaller(new HttpProjector(
-            [$operation],
-            $this->container,
-            $psr17,
-            $psr17,
-            // The same store the app's own projector uses, so a token minted by one ceremony is not
-            // a stranger to the other. The root comes from milpa/app-runtime, which asks composer
-            // rather than counting directories — this class lives in a package, so `__DIR__` would
-            // answer for the package and not for the app.
-            tokens: new FileConfirmTokenStore($runtime::raizDeLaApp() . '/storage/confirm-tokens.json'),
-            // 🚨 THE JUDGE, WHICH WAS NEVER HANDED OVER. `capabilities:enable` declares a scope, and
-            // the projector throws whenever an operation declares one and no policy is present. This
-            // argument was simply absent, so the panel's Install button answered `internal_error` on
-            // EVERY app — with `milpa/auth` installed or without it. Measured in a browser on fresh
-            // cattle, and named by the app's own log (greenhouse decisions/0289, evidence/0615).
-            //
-            // Taken from the container rather than built here: whichever identity package the app wired
-            // published it, and a policy this panel constructed would be a second opinion about who may
-            // act — which is the thing `decisions/0278` says a policy must never be.
-            policy: $judge instanceof OperationHttpPolicy ? $judge : null,
-        )));
-
-        return [
-            new Route(
-                path: $route . '/capabilities/enable',
-                methods: HttpMethod::POST,
-                name: CapabilityInstaller::ROUTE_NAME,
-                middleware: $middleware,
-                handler: HandlerReference::method(CapabilityInstaller::class, 'handle'),
-            ),
-        ];
+        return [];
     }
 }

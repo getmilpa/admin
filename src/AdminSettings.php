@@ -272,7 +272,7 @@ final readonly class AdminSettings
      * Anything else replaces the WHOLE stack with the strict gate: a gate with a hole in it is not a
      * gate, and mixing the half that loads with a silent fallback would hide which half is running.
      *
-     * @return list<class-string>
+     * @return list<class-string<MiddlewareInterface>>
      */
     public function effectiveMiddleware(): array
     {
