@@ -19,11 +19,14 @@ use Milpa\Admin\AdminSettings;
 use Milpa\Admin\AdminWire;
 use Milpa\Admin\Controllers\LiveController;
 use Milpa\Admin\Http\LoopbackOnlyMiddleware;
+use Milpa\Admin\Tests\Fixtures\AdminWireLockProbe;
 use Milpa\Admin\Tests\Fixtures\AllowAllMiddleware;
 use Milpa\Container\DIContainer;
 use Milpa\Runtime\Config;
 use Milpa\Runtime\Support\AppRoot;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 final class AdminWireTest extends TestCase
@@ -171,6 +174,138 @@ final class AdminWireTest extends TestCase
             self::assertTrue((new AdminWire($root))->consume($nonce, $expired));
             self::assertFalse((new AdminWire($root))->consume($nonce, $expired));
         }
+    }
+
+    public function testPersistentReplayProtectionSurvivesASecondBootWithoutPosixGeteuid(): void
+    {
+        $program = <<<'PHP'
+            require $argv[1];
+            if (function_exists('posix_geteuid')) {
+                exit(2);
+            }
+            $wire = new \Milpa\Admin\AdminWire($argv[2]);
+            echo $wire->consume('shared', time() + 60) ? 'accepted' : 'replay';
+            PHP;
+        foreach (['accepted', 'replay'] as $expected) {
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'disable_functions=posix_geteuid', '-r', $program, \dirname(__DIR__) . '/vendor/autoload.php', $this->root],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+            );
+            self::assertIsResource($process);
+            $output = stream_get_contents($pipes[1]);
+            $errors = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), (string) $errors . $output);
+            self::assertSame('', $errors);
+            self::assertSame($expected, $output);
+        }
+        self::assertFileExists($this->root . '/storage/admin-wire/nonces.json');
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testJournalInspectionHoldsASharedDirectoryLockOnlyDuringPreflight(): void
+    {
+        require __DIR__ . '/Fixtures/AdminWireLockProbe.php';
+        $wire = new AdminWire($this->root);
+        $dir = $this->root . '/storage/admin-wire';
+        file_put_contents($dir . '/nonces.json', '{}');
+        chmod($dir . '/nonces.json', 0600);
+        $probe = fopen($dir, 'rb');
+        self::assertIsResource($probe);
+        try {
+            $inspections = 0;
+            AdminWireLockProbe::$atJournal = static function () use ($probe, &$inspections): void {
+                ++$inspections;
+                self::assertFalse(flock($probe, LOCK_EX | LOCK_NB, $busy));
+                self::assertSame(1, $busy);
+                self::assertTrue(flock($probe, LOCK_SH | LOCK_NB));
+                self::assertTrue(flock($probe, LOCK_UN));
+            };
+            self::assertTrue($wire->consume('shared', time() + 60));
+            self::assertFalse($wire->consume('shared', time() + 60));
+            self::assertSame(2, $inspections);
+            self::assertSame(2, AdminWireLockProbe::$attempts);
+            self::assertTrue(flock($probe, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($probe);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testLockFailureAndDirectoryReplacementAreRefusedBeforeOpeningTheJournal(): void
+    {
+        require __DIR__ . '/Fixtures/AdminWireLockProbe.php';
+        $wire = new AdminWire($this->root);
+        $dir = $this->root . '/storage/admin-wire';
+        $probe = fopen($dir, 'rb');
+        self::assertIsResource($probe);
+        try {
+            AdminWireLockProbe::$deny = true;
+            $this->assertJournalRefused($wire);
+            self::assertFileDoesNotExist($dir . '/nonces.json');
+
+            AdminWireLockProbe::$deny = false;
+            AdminWireLockProbe::$afterLock = static function () use ($dir): void {
+                rename($dir, $dir . '-original');
+                mkdir($dir, 0700);
+            };
+            $this->assertJournalRefused($wire);
+            self::assertSame(2, AdminWireLockProbe::$attempts);
+            self::assertSame(['.', '..'], scandir($dir));
+            self::assertFileDoesNotExist($dir . '-original/nonces.json');
+            self::assertTrue(flock($probe, LOCK_EX | LOCK_NB));
+        } finally {
+            fclose($probe);
+        }
+    }
+
+    private function assertJournalRefused(AdminWire $wire): void
+    {
+        $mask = umask();
+        try {
+            $wire->consume('refused', time() + 60);
+            self::fail('An unsafe nonce journal must be rejected.');
+        } catch (\RuntimeException $error) {
+            self::assertStringContainsString('storage/admin-wire', $error->getMessage());
+            self::assertSame($mask, umask());
+        }
+    }
+
+    public function testPreflightKeepsTheOriginalJournalPrivateAfterBoot(): void
+    {
+        $wire = new AdminWire($this->root);
+        $dir = $this->root . '/storage/admin-wire';
+        $file = $dir . '/nonces.json';
+        $bytes = '{"used":' . (time() + 60) . '}';
+        file_put_contents($file, $bytes);
+        chmod($file, 0600);
+        $inode = fileinode($file);
+        link($file, $this->root . '/alias');
+        $this->assertJournalRefused($wire);
+        unlink($this->root . '/alias');
+        chmod($file, 0644);
+        $this->assertJournalRefused($wire);
+        chmod($file, 0600);
+        try {
+            foreach ([0755, 0500] as $mode) {
+                chmod($dir, $mode);
+                $this->assertJournalRefused($wire);
+            }
+        } finally {
+            chmod($dir, 0700);
+        }
+        rename($dir, $dir . '-original');
+        symlink($dir . '-original', $dir);
+        $this->assertJournalRefused($wire);
+        unlink($dir);
+        rename($dir . '-original', $dir);
+        self::assertSame($inode, fileinode($file));
+        self::assertSame($bytes, file_get_contents($file));
+        self::assertFalse($wire->consume('used', time() + 60));
     }
 
     /** @return iterable<string, array{string}> */

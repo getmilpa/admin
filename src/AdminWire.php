@@ -90,9 +90,22 @@ final class AdminWire implements NonceStoreInterface
 
         self::checkDirectory($this->directory);
         $file = $this->directory . '/nonces.json';
-        if (file_exists($file) || is_link($file)) {
-            self::privateFile($file);
+        // FileNonceStore can replace the journal while lstat is reading its old inode.
+        // Share the writer's directory lock so a valid file never appears unlinked.
+        $lock = self::open($this->directory, 'rb');
+        try {
+            if (!flock($lock, LOCK_SH)) {
+                throw self::unsafe();
+            }
+            self::checkLock($this->directory, $lock);
+            if (file_exists($file) || is_link($file)) {
+                self::privateFile($file);
+            }
+        } finally {
+            // The store takes LOCK_EX on a separate descriptor. Holding both would deadlock.
+            fclose($lock);
         }
+
         $mask = umask(0077);
         try {
             return (new FileNonceStore($file, $clock))->consume($nonce, $expiresAt);
@@ -127,12 +140,32 @@ final class AdminWire implements NonceStoreInterface
         return $dir;
     }
 
-    private static function checkDirectory(string $dir): void
+    /** @return array{dev: int, ino: int, mode: int, uid: int} */
+    private static function checkDirectory(string $dir): array
     {
-        clearstatcache();
+        clearstatcache(true);
         $stat = @lstat($dir);
         if (is_link(\dirname($dir)) || $stat === false || ($stat['mode'] & 0170077) !== 0040000
             || (\function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid())) {
+            throw self::unsafe();
+        }
+
+        return $stat;
+    }
+
+    /**
+     * Recheck the path after waiting. The descriptor must still match the private
+     * directory. checkDirectory() also checks the effective user when available.
+     *
+     * @param resource $lock
+     */
+    private static function checkLock(string $dir, $lock): void
+    {
+        $named = self::checkDirectory($dir);
+        $held = fstat($lock);
+        if ($held === false || $held['dev'] !== $named['dev'] || $held['ino'] !== $named['ino']
+            || $held['mode'] !== 0040700 || $named['mode'] !== $held['mode']
+            || $held['uid'] !== $named['uid']) {
             throw self::unsafe();
         }
     }
