@@ -60,6 +60,7 @@ use Milpa\Interfaces\Di\DIContainerInterface;
 use Milpa\Interfaces\Event\DeclaredEvents;
 use Milpa\Interfaces\Event\MilpaEventDispatcherInterface;
 use Milpa\Interfaces\Plugin\PluginInterface;
+use Milpa\Live\Contracts\Component\ComponentDefinitionInterface;
 use Milpa\Live\Security\HmacCsrfGuard;
 use Milpa\Live\Security\HmacStateSigner;
 use Milpa\Live\Security\SignedXhtmlStateTransferCodec;
@@ -131,92 +132,9 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
             new HmacStateSigner($settings->signingSecret()),
             null,
         );
-        $renderer = new AdminHtmlRenderer($codec, $catalog, $settings);
         $projection = new ComposeProjection();
         $stack = new StackReader($this->container, new TcpProbe(), $projection, fallbackProvider: null);
-        // ONE INSTANCE OF EACH SOURCE, shared by the section that owns it and by the home that
-        // summarises it. Two instances would be two ways to count one thing, which is how a panel
-        // ends up disagreeing with itself about how many plugins it boots.
-        $pluginsSource = new PluginsSource($this->container);
-        $routesSource = new RoutesSource($this->container, $this);
-
-        $this->sections = [
-            // THE SCREEN THE PANEL OPENS ON, and it is first BY DECISION rather than by arithmetic.
-            // Plugins used to be the home because `order: 10` won a flat `(order, id)` sort — nobody
-            // chose it — so a human who had just installed the framework met a table of PHP class
-            // names (greenhouse decisions/0264). The table is not wrong; Plugins is where it belongs.
-            new AdminSection(
-                id: HouseComponent::SECTION,
-                title: 'nav.house',
-                component: HouseComponent::NAME,
-                order: 5,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new HouseComponent(new HouseSource($this->container, $settings, $pluginsSource, $routesSource)),
-                renderer: $renderer,
-                icon: '⌂',
-            ),
-            new AdminSection(
-                id: 'plugins',
-                title: 'nav.plugins',
-                component: PluginsComponent::NAME,
-                order: 10,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new PluginsComponent($pluginsSource),
-                renderer: $renderer,
-                icon: '▣',
-            ),
-            new AdminSection(
-                id: 'routes',
-                title: 'nav.routes',
-                component: RoutesComponent::NAME,
-                order: 20,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new RoutesComponent($routesSource),
-                renderer: $renderer,
-                icon: '⇢',
-            ),
-            new AdminSection(
-                id: IdentityComponent::SECTION,
-                title: 'nav.identity',
-                component: IdentityComponent::NAME,
-                order: 22,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new IdentityComponent($routesSource, $settings),
-                renderer: $renderer,
-                icon: '⚿',
-            ),
-            new AdminSection(
-                id: 'settings',
-                title: 'nav.settings',
-                component: SettingsComponent::NAME,
-                order: 25,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new SettingsComponent(new SettingsSource($settings)),
-                renderer: $renderer,
-                icon: '◎',
-            ),
-            new AdminSection(
-                id: 'stack',
-                title: 'nav.stack',
-                component: StackComponent::NAME,
-                order: 30,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new StackComponent($stack),
-                renderer: $renderer,
-                icon: '▤',
-            ),
-            new AdminSection(
-                id: DevToolsComponent::SECTION,
-                title: 'nav.devtools',
-                component: DevToolsComponent::NAME,
-                order: 40,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new DevToolsComponent(new DevToolsSource($this->container)),
-                renderer: $renderer,
-                icon: '◇',
-            ),
-        ];
-
+        $this->sections = $this->nativeSections($settings, new AdminHtmlRenderer($codec, $catalog, $settings), $stack);
         $this->states = new AdminSectionStates($this->container, $this, $codec, $settings->route, $events);
 
         // The container, so the shell's footer can ask the kernel for the app's root AT RENDER TIME —
@@ -245,6 +163,38 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
         if (!$this->container->getContainer()->has(LoopbackOnlyMiddleware::class)) {
             $this->container->registerService(LoopbackOnlyMiddleware::class, new LoopbackOnlyMiddleware($catalog));
         }
+    }
+
+    /**
+     * Home and the sections it summarizes must see the same sources. Keep home
+     * first deliberately (0264). The definition owns its component name.
+     *
+     * @return list<AdminSection>
+     */
+    private function nativeSections(AdminSettings $settings, AdminHtmlRenderer $renderer, StackReader $stack): array
+    {
+        $plugins = new PluginsSource($this->container);
+        $routes = new RoutesSource($this->container, $this);
+        $section = static fn (string $id, int $order, string $icon, ComponentDefinitionInterface $definition): AdminSection => new AdminSection(
+            id: $id,
+            title: 'nav.' . $id,
+            component: $definition::contract()->name,
+            order: $order,
+            group: AdminSection::GROUP_ADMIN,
+            definition: $definition,
+            renderer: $renderer,
+            icon: $icon,
+        );
+
+        return [
+            $section(HouseComponent::SECTION, 5, '⌂', new HouseComponent(new HouseSource($this->container, $settings, $plugins, $routes))),
+            $section('plugins', 10, '▣', new PluginsComponent($plugins)),
+            $section('routes', 20, '⇢', new RoutesComponent($routes)),
+            $section(IdentityComponent::SECTION, 22, '⚿', new IdentityComponent($routes, $settings)),
+            $section('settings', 25, '◎', new SettingsComponent(new SettingsSource($settings))),
+            $section('stack', 30, '▤', new StackComponent($stack)),
+            $section(DevToolsComponent::SECTION, 40, '◇', new DevToolsComponent(new DevToolsSource($this->container))),
+        ];
     }
 
     /**

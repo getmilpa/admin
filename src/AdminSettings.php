@@ -98,18 +98,17 @@ final readonly class AdminSettings
         ?string $secretSource = null,
         array $rejected = [],
     ) {
-        $normalizedSources = [];
-        $normalizedRejected = [];
+        $normalized = [];
+        $defects = [];
         foreach (self::KEYS as $key) {
+            $normalized[$key] = ($sources[$key] ?? null) === self::SOURCE_CONFIG ? self::SOURCE_CONFIG : self::SOURCE_DEFAULT;
             if (isset($rejected[$key])) {
-                $normalizedSources[$key] = self::SOURCE_REJECTED;
-                $normalizedRejected[$key] = $rejected[$key];
-                continue;
+                $defects[$key] = $rejected[$key];
+                $normalized[$key] = self::SOURCE_REJECTED;
             }
-            $normalizedSources[$key] = ($sources[$key] ?? self::SOURCE_DEFAULT) === self::SOURCE_CONFIG ? self::SOURCE_CONFIG : self::SOURCE_DEFAULT;
         }
-        $this->sources = $normalizedSources;
-        $this->rejected = $normalizedRejected;
+        $this->sources = $normalized;
+        $this->rejected = $defects;
         $this->secretSource = $secret === ''
             ? self::SECRET_DERIVED
             : ($secretSource === self::SECRET_LIVE ? self::SECRET_LIVE : self::SECRET_ADMIN);
@@ -127,21 +126,13 @@ final readonly class AdminSettings
      */
     public static function fromConfig(?Config $config): self
     {
-        $raw = $config?->get('admin');
-        $declared = \is_array($raw);
-        $admin = $declared ? $raw : [];
-        $live = $config?->get('live');
-        $live = \is_array($live) ? $live : [];
-
-        $rawRoute = $admin['route'] ?? null;
-        $rawLocale = $admin['locale'] ?? null;
-        $rawMiddleware = $admin['middleware'] ?? null;
-        $rawTitle = $admin['title'] ?? null;
-        $adminSecret = $admin['secret'] ?? null;
-        $liveSecret = $live['secret'] ?? null;
-
-        $sources = [];
-        $rejected = [];
+        $admin = $config?->get('admin');
+        $rawRoute = $config?->get('admin.route');
+        $rawLocale = $config?->get('admin.locale');
+        $rawTitle = $config?->get('admin.title');
+        $rawMiddleware = $config?->get('admin.middleware');
+        $adminSecret = $config?->get('admin.secret');
+        $liveSecret = $config?->get('live.secret');
 
         [$route, $sources['route'], $rejected['route']] = self::judge(
             $rawRoute,
@@ -159,17 +150,13 @@ final readonly class AdminSettings
             self::DEFAULT_TITLE,
         );
 
-        if ($rawMiddleware === null) {
-            $middleware = [LoopbackOnlyMiddleware::class];
-            $sources['middleware'] = self::SOURCE_DEFAULT;
-        } elseif (\is_array($rawMiddleware) && array_is_list($rawMiddleware)) {
-            $middleware = $rawMiddleware;
-            $sources['middleware'] = self::SOURCE_CONFIG;
-        } else {
-            $middleware = \is_array($rawMiddleware) ? $rawMiddleware : [];
-            $sources['middleware'] = self::SOURCE_REJECTED;
-            $rejected['middleware'] = get_debug_type($rawMiddleware);
-        }
+        $middleware = $rawMiddleware ?? [LoopbackOnlyMiddleware::class];
+        $sources['middleware'] = match (true) {
+            $rawMiddleware === null => self::SOURCE_DEFAULT,
+            \is_array($middleware) && array_is_list($middleware) => self::SOURCE_CONFIG,
+            default => self::SOURCE_REJECTED,
+        };
+        $rejected['middleware'] = $sources['middleware'] === self::SOURCE_REJECTED ? get_debug_type($middleware) : null;
 
         [$secret, $secretSource] = match (true) {
             \is_string($adminSecret) && $adminSecret !== '' => [$adminSecret, self::SECRET_ADMIN],
@@ -181,11 +168,11 @@ final readonly class AdminSettings
         return new self(
             route: $route,
             locale: $locale,
-            middleware: $middleware,
+            middleware: \is_array($middleware) ? $middleware : [],
             secret: $secret,
             title: $title,
             sources: $sources,
-            declared: $declared,
+            declared: \is_array($admin),
             secretSource: $secretSource,
             rejected: array_filter($rejected, static fn (?string $description): bool => $description !== null),
         );
@@ -253,15 +240,7 @@ final readonly class AdminSettings
             return [\sprintf('%s (not a list)', $this->rejected['middleware'] ?? 'array')];
         }
 
-        $unresolved = [];
-        foreach ($this->middleware as $entry) {
-            $defect = self::middlewareDefect($entry);
-            if ($defect !== null) {
-                $unresolved[] = $defect;
-            }
-        }
-
-        return $unresolved;
+        return array_values(array_filter(array_map(self::middlewareDefect(...), $this->middleware)));
     }
 
     /**
@@ -276,17 +255,13 @@ final readonly class AdminSettings
      */
     public function effectiveMiddleware(): array
     {
-        if ($this->malformed()) {
+        if ($this->unresolvedMiddleware() !== []) {
             return [LoopbackOnlyMiddleware::class];
         }
 
-        $stack = [];
-        foreach ($this->middleware as $entry) {
-            if (!self::isMiddlewareClass($entry)) {
-                return [LoopbackOnlyMiddleware::class];
-            }
-            $stack[] = $entry;
-        }
+        // The same verdict drives both the routes and the operator's explanation.
+        /** @var list<class-string<MiddlewareInterface>> $stack */
+        $stack = $this->middleware;
 
         return $stack;
     }
@@ -334,20 +309,13 @@ final readonly class AdminSettings
      */
     public static function middlewareDefect(mixed $entry): ?string
     {
-        if (!\is_string($entry)) {
-            return get_debug_type($entry) . ' (not a class name)';
-        }
-        if ($entry === '') {
-            return self::EMPTY;
-        }
-        if (!class_exists($entry)) {
-            return $entry . ' (class does not exist)';
-        }
-        if (!is_a($entry, MiddlewareInterface::class, true)) {
-            return $entry . ' (not a PSR-15 middleware)';
-        }
-
-        return null;
+        return match (true) {
+            !\is_string($entry) => get_debug_type($entry) . ' (not a class name)',
+            $entry === '' => self::EMPTY,
+            !class_exists($entry) => $entry . ' (class does not exist)',
+            !is_a($entry, MiddlewareInterface::class, true) => $entry . ' (not a PSR-15 middleware)',
+            default => null,
+        };
     }
 
     /** The URL of one section of the panel. */
@@ -385,16 +353,6 @@ final readonly class AdminSettings
     }
 
     /**
-     * The same test {@see self::effectiveMiddleware()} applies, as a predicate the type checker follows.
-     *
-     * @phpstan-assert-if-true class-string<MiddlewareInterface> $entry
-     */
-    private static function isMiddlewareClass(mixed $entry): bool
-    {
-        return \is_string($entry) && $entry !== '' && class_exists($entry) && is_a($entry, MiddlewareInterface::class, true);
-    }
-
-    /**
      * One key judged: left out → the default, `default`; accepted → as accepted, `config`; written but
      * refused → the default, `rejected`, with what was written described.
      *
@@ -402,24 +360,17 @@ final readonly class AdminSettings
      */
     private static function judge(mixed $raw, ?string $accepted, string $default): array
     {
-        if ($raw === null) {
-            return [$default, self::SOURCE_DEFAULT, null];
-        }
-        if ($accepted !== null) {
-            return [$accepted, self::SOURCE_CONFIG, null];
-        }
-
-        return [$default, self::SOURCE_REJECTED, self::describe($raw)];
+        return match (true) {
+            $raw === null => [$default, self::SOURCE_DEFAULT, null],
+            $accepted !== null => [$accepted, self::SOURCE_CONFIG, null],
+            default => [$default, self::SOURCE_REJECTED, self::describe($raw)],
+        };
     }
 
     /** A declared value for a human: the string itself (an empty one as {@see self::EMPTY}), the type of anything else. */
     private static function describe(mixed $raw): string
     {
-        if (!\is_string($raw)) {
-            return get_debug_type($raw);
-        }
-
-        return $raw === '' ? self::EMPTY : $raw;
+        return \is_string($raw) ? ($raw === '' ? self::EMPTY : $raw) : get_debug_type($raw);
     }
 
     /** An absolute path without a trailing slash; a bare slash is not a mount point and yields null. */

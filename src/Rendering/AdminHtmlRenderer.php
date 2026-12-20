@@ -449,41 +449,38 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     private function identity(StateSnapshot $state): string
     {
         $principal = $state->data['principal'] ?? null;
-        $scopes = $state->data['scopes'] ?? null;
-        $out = '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('identity.heading')) . '</h2>';
-        $out .= '<p>' . Html::escape($this->catalog->tr('identity.hint')) . '</p>';
-        if (\is_string($principal) && $principal !== '') {
-            $out .= '<p><span class="mui-badge">' . Html::escape($this->catalog->tr('identity.authenticated')) . '</span></p>';
-            $out .= '<pre class="admin-snippet"><code>' . Html::escape($principal) . '</code></pre>';
-            $out .= '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.scopes')) . '</h3>';
-            if ($scopes === null || $scopes === []) {
-                $out .= PanelHtml::notice($this->catalog->tr($scopes === null ? 'identity.scopes.unknown' : 'identity.scopes.empty'));
-            } else {
-                $rows = [];
-                foreach ($scopes as $scope) {
-                    $rows[] = '<tr><td><code>' . Html::escape((string) $scope) . '</code></td></tr>';
-                }
-                $out .= PanelHtml::table($this->catalog, ['identity.scope'], $rows);
-            }
-            $out .= '<p>' . Html::escape($this->catalog->tr('identity.authorization')) . '</p>';
-        } else {
-            $out .= PanelHtml::notice($this->catalog->tr('identity.anonymous'));
-        }
-
-        $out .= '<p>' . Html::escape($this->catalog->tr('house.who.gate', (string) ($state->data['gate'] ?? ''))) . '</p>';
         $links = $state->data['ceremonies'] ?? [];
-        $out .= '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.passkeys')) . '</h3>';
-        if ($links === []) {
-            $out .= PanelHtml::notice($this->catalog->tr('identity.passkeys.unavailable'));
-        } else {
-            $out .= '<p>' . Html::escape(HouseCli::reached($this->catalog->tr('identity.registration'))) . '</p>';
-            foreach ($links as $kind => $url) {
-                $out .= '<p><a class="mui-btn mui-btn--ghost" href="' . Html::escape((string) $url) . '">'
-                    . Html::escape($this->catalog->tr('identity.' . $kind)) . '</a></p>';
-            }
-        }
 
-        return $out;
+        return '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('identity.heading')) . '</h2>'
+            . '<p>' . Html::escape($this->catalog->tr('identity.hint')) . '</p>'
+            . (\is_string($principal) && $principal !== ''
+                ? $this->identityScopes($principal, $state->data['scopes'] ?? null)
+                : PanelHtml::notice($this->catalog->tr('identity.anonymous')))
+            . '<p>' . Html::escape($this->catalog->tr('house.who.gate', (string) ($state->data['gate'] ?? ''))) . '</p>'
+            . '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.passkeys')) . '</h3>'
+            . ($links === [] ? PanelHtml::notice($this->catalog->tr('identity.passkeys.unavailable'))
+                : '<p>' . Html::escape(HouseCli::reached($this->catalog->tr('identity.registration'))) . '</p>'
+                    . implode('', array_map(
+                        fn (int|string $kind, mixed $url): string => '<p><a class="mui-btn mui-btn--ghost" href="' . Html::escape((string) $url) . '">'
+                            . Html::escape($this->catalog->tr('identity.' . $kind)) . '</a></p>',
+                        array_keys($links),
+                        $links,
+                    )));
+    }
+
+    /** @param array<mixed>|null $scopes */
+    private function identityScopes(string $principal, ?array $scopes): string
+    {
+        return '<p><span class="mui-badge">' . Html::escape($this->catalog->tr('identity.authenticated')) . '</span></p>'
+            . '<pre class="admin-snippet"><code>' . Html::escape($principal) . '</code></pre>'
+            . '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('identity.scopes')) . '</h3>'
+            . ($scopes === null || $scopes === []
+                ? PanelHtml::notice($this->catalog->tr($scopes === null ? 'identity.scopes.unknown' : 'identity.scopes.empty'))
+                : PanelHtml::table($this->catalog, ['identity.scope'], array_map(
+                    static fn (mixed $scope): string => '<tr><td><code>' . Html::escape((string) $scope) . '</code></td></tr>',
+                    array_values($scopes),
+                )))
+            . '<p>' . Html::escape($this->catalog->tr('identity.authorization')) . '</p>';
     }
 
     /**
@@ -499,40 +496,29 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     private function settings(StateSnapshot $state): string
     {
         $data = $state->data;
-        $declared = ($data['declared'] ?? false) === true;
-        $malformed = ($data['malformed'] ?? false) === true;
         $gate = (string) ($data['gate'] ?? '');
         $unresolved = PanelHtml::strings($data['unresolved'] ?? null);
         $rows = PanelHtml::rows($data['rows'] ?? null);
 
-        $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('settings.heading')) . '</h2>'];
-        $out[] = $this->preferences((string) ($data['locale'] ?? AdminSettings::DEFAULT_LOCALE));
-
-        $out[] = '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('settings.config')) . '</h3>';
-        $out[] = '<p class="admin-settings__hint">' . Html::escape($this->catalog->tr('settings.config.hint')) . '</p>';
-        if (!$declared) {
-            $out[] = PanelHtml::notice($this->catalog->tr(self::allDefault($rows) ? 'settings.empty' : 'settings.empty.partial'));
-            $out[] = '<pre class="admin-snippet"><code>' . Html::escape((string) ($data['snippet'] ?? '')) . $this->passkeySnippet($data) . '</code></pre>';
-        }
-        if ($gate === AdminSettings::GATE_PASSKEY) {
-            $out[] = PanelHtml::notice($this->catalog->tr('gate.passkey'));
-        }
-        if ($unresolved !== []) {
-            $out[] = PanelHtml::notice(
-                $malformed
+        return implode("\n", array_filter([
+            '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('settings.heading')) . '</h2>',
+            $this->preferences((string) ($data['locale'] ?? AdminSettings::DEFAULT_LOCALE)),
+            '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('settings.config')) . '</h3>',
+            '<p class="admin-settings__hint">' . Html::escape($this->catalog->tr('settings.config.hint')) . '</p>',
+            ($data['declared'] ?? false) === true ? '' : PanelHtml::notice($this->catalog->tr(self::allDefault($rows) ? 'settings.empty' : 'settings.empty.partial'))
+                . "\n" . '<pre class="admin-snippet"><code>' . Html::escape((string) ($data['snippet'] ?? '')) . $this->passkeySnippet($data) . '</code></pre>',
+            $gate === AdminSettings::GATE_PASSKEY ? PanelHtml::notice($this->catalog->tr('gate.passkey')) : '',
+            $unresolved === [] ? '' : PanelHtml::notice(
+                ($data['malformed'] ?? false) === true
                     ? $this->catalog->tr('settings.malformed', $this->catalog->join($unresolved))
                     : $this->catalog->tr('settings.unresolved', $this->catalog->join(array_map(static fn (string $name): string => '«' . $name . '»', $unresolved))),
                 'danger',
-            );
-        }
-
-        $cells = [];
-        foreach ($rows as $row) {
-            $cells[] = $this->settingRow($row, $unresolved, $gate);
-        }
-        $out[] = PanelHtml::table($this->catalog, ['col.key', 'col.value', 'col.source'], $cells);
-
-        return implode("\n", $out);
+            ),
+            PanelHtml::table($this->catalog, ['col.key', 'col.value', 'col.source'], array_map(
+                fn (array $row): string => $this->settingRow($row, $unresolved, $gate),
+                $rows,
+            )),
+        ]));
     }
 
     /**
@@ -546,11 +532,10 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     private function passkeySnippet(array $data): string
     {
         $line = $data['passkeySnippet'] ?? null;
-        if (!\is_string($line) || $line === '') {
-            return '';
-        }
 
-        return "\n// " . Html::escape($this->catalog->tr('settings.snippet.passkey')) . "\n" . Html::escape($line);
+        return \is_string($line) && $line !== ''
+            ? "\n// " . Html::escape($this->catalog->tr('settings.snippet.passkey')) . "\n" . Html::escape($line)
+            : '';
     }
 
     /**
@@ -560,13 +545,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      */
     private static function allDefault(array $rows): bool
     {
-        foreach ($rows as $row) {
-            if (($row['source'] ?? AdminSettings::SOURCE_DEFAULT) !== AdminSettings::SOURCE_DEFAULT) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_filter($rows, static fn (array $row): bool => ($row['source'] ?? AdminSettings::SOURCE_DEFAULT) !== AdminSettings::SOURCE_DEFAULT) === [];
     }
 
     /**
@@ -639,10 +618,8 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      */
     private function preferences(string $serverLocale): string
     {
-        $languages = ['server' => $this->catalog->tr('settings.lang.server', $serverLocale)];
-        foreach (Catalog::locales() as $code) {
-            $languages[$code] = $code;
-        }
+        $languages = ['server' => $this->catalog->tr('settings.lang.server', $serverLocale)]
+            + array_combine(Catalog::locales(), Catalog::locales());
 
         return '<article class="mui-card admin-panel admin-settings__prefs">'
             . self::panelHeader(Html::escape($this->catalog->tr('settings.prefs')))
@@ -671,17 +648,15 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
      */
     private function select(string $pref, string $labelKey, array $options, string $hint = ''): string
     {
-        $html = '<label class="mui-field admin-prefs__field" for="admin-pref-' . $pref . '"><span class="mui-field__label">' . Html::escape($this->catalog->tr($labelKey)) . '</span>'
-            . '<select class="mui-input mui-input--sm" data-pref="' . $pref . '" id="admin-pref-' . $pref . '">';
-        foreach ($options as $value => $label) {
-            $html .= '<option value="' . Html::escape($value) . '">' . Html::escape($label) . '</option>';
-        }
-        $html .= '</select>';
-        if ($hint !== '') {
-            $html .= '<small class="mui-field__hint">' . Html::escape($hint) . '</small>';
-        }
-
-        return $html . '</label>';
+        return '<label class="mui-field admin-prefs__field" for="admin-pref-' . $pref . '"><span class="mui-field__label">' . Html::escape($this->catalog->tr($labelKey)) . '</span>'
+            . '<select class="mui-input mui-input--sm" data-pref="' . $pref . '" id="admin-pref-' . $pref . '">'
+            . implode('', array_map(
+                static fn (string $value, string $label): string => '<option value="' . Html::escape($value) . '">' . Html::escape($label) . '</option>',
+                array_keys($options),
+                $options,
+            )) . '</select>'
+            . ($hint === '' ? '' : '<small class="mui-field__hint">' . Html::escape($hint) . '</small>')
+            . '</label>';
     }
 
     /**
@@ -794,66 +769,47 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
 
     private function routes(StateSnapshot $state): string
     {
-        $data = $state->data;
-        $rows = \is_array($data['routes'] ?? null) ? $data['routes'] : [];
-        $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('routes.heading')) . '</h2>'];
+        $rows = $state->data['routes'] ?? [];
 
-        if (($data['kernel'] ?? false) !== true) {
-            $out[] = PanelHtml::notice($this->catalog->tr('routes.no_kernel'));
-        }
+        return implode("\n", array_filter([
+            '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('routes.heading')) . '</h2>',
+            ($state->data['kernel'] ?? false) === true ? '' : PanelHtml::notice($this->catalog->tr('routes.no_kernel')),
+            !\is_array($rows) || $rows === [] ? PanelHtml::notice($this->catalog->tr('routes.empty'))
+                : PanelHtml::table(
+                    $this->catalog,
+                    ['col.method', 'col.path', 'col.route', 'col.handler', 'col.middleware', 'col.plugin'],
+                    array_map($this->routeRow(...), PanelHtml::rows($rows))
+                ),
+        ]));
+    }
 
-        if ($rows === []) {
-            $out[] = PanelHtml::notice($this->catalog->tr('routes.empty'));
+    /** @param array<string, mixed> $row */
+    private function routeRow(array $row): string
+    {
+        $middleware = \is_array($row['middleware'] ?? null) ? array_map('strval', $row['middleware']) : [];
 
-            return implode("\n", $out);
-        }
-
-        $cells = [];
-        foreach ($rows as $row) {
-            if (!\is_array($row)) {
-                continue;
-            }
-            $middleware = \is_array($row['middleware'] ?? null) ? array_map('strval', $row['middleware']) : [];
-            $cells[] = '<tr>'
-                . '<td><code>' . Html::escape((string) ($row['method'] ?? '')) . '</code></td>'
-                . '<td><code>' . Html::escape((string) ($row['path'] ?? '')) . '</code></td>'
-                . '<td>' . Html::escape((string) ($row['name'] ?? '')) . '</td>'
-                . '<td><code>' . Html::escape((string) ($row['handler'] ?? '')) . '</code></td>'
-                . '<td>' . ($middleware === [] ? Html::escape($this->catalog->tr('none')) : '<code>' . Html::escape(implode(', ', $middleware)) . '</code>') . '</td>'
-                . '<td>' . Html::escape((string) ($row['plugin'] ?? '')) . '</td>'
-                . '</tr>';
-        }
-        $out[] = PanelHtml::table($this->catalog, ['col.method', 'col.path', 'col.route', 'col.handler', 'col.middleware', 'col.plugin'], $cells);
-
-        return implode("\n", $out);
+        return '<tr>'
+            . '<td><code>' . Html::escape((string) ($row['method'] ?? '')) . '</code></td>'
+            . '<td><code>' . Html::escape((string) ($row['path'] ?? '')) . '</code></td>'
+            . '<td>' . Html::escape((string) ($row['name'] ?? '')) . '</td>'
+            . '<td><code>' . Html::escape((string) ($row['handler'] ?? '')) . '</code></td>'
+            . '<td>' . ($middleware === [] ? Html::escape($this->catalog->tr('none')) : '<code>' . Html::escape(implode(', ', $middleware)) . '</code>') . '</td>'
+            . '<td>' . Html::escape((string) ($row['plugin'] ?? '')) . '</td>'
+            . '</tr>';
     }
 
     private function stack(StateSnapshot $state): string
     {
-        $data = $state->data;
-        $rows = \is_array($data['services'] ?? null) ? $data['services'] : [];
-        $out = ['<h2 class="mui-h2">' . Html::escape($this->catalog->tr('stack.heading')) . '</h2>'];
-        $out[] = '<p class="admin-stack__actions"><a class="mui-btn mui-btn--ghost" href="' . Html::escape($this->settings->composeUrl()) . '">'
-            . Html::escape($this->catalog->tr('stack.download')) . '</a></p>';
+        $services = $state->data['services'] ?? [];
 
-        if (($data['kernel'] ?? false) !== true) {
-            $out[] = PanelHtml::notice($this->catalog->tr('stack.no_kernel'));
-        }
-
-        if ($rows === []) {
-            $out[] = PanelHtml::notice($this->catalog->tr('stack.empty'));
-
-            return implode("\n", $out);
-        }
-
-        foreach ($rows as $row) {
-            if (!\is_array($row)) {
-                continue;
-            }
-            $out[] = $this->service($row);
-        }
-
-        return implode("\n", $out);
+        return implode("\n", array_filter([
+            '<h2 class="mui-h2">' . Html::escape($this->catalog->tr('stack.heading')) . '</h2>',
+            '<p class="admin-stack__actions"><a class="mui-btn mui-btn--ghost" href="' . Html::escape($this->settings->composeUrl()) . '">'
+                . Html::escape($this->catalog->tr('stack.download')) . '</a></p>',
+            ($state->data['kernel'] ?? false) === true ? '' : PanelHtml::notice($this->catalog->tr('stack.no_kernel')),
+            !\is_array($services) || $services === [] ? PanelHtml::notice($this->catalog->tr('stack.empty'))
+                : implode("\n", array_map($this->service(...), PanelHtml::rows($services))),
+        ]));
     }
 
     /**
