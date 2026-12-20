@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.39.2](https://github.com/getmilpa/admin/compare/v0.39.1...v0.39.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **admin:** coordinate nonce journal checks with concurrent writers ([#144](https://github.com/getmilpa/admin/issues/144)) ([226c060](https://github.com/getmilpa/admin/commit/226c0609de025a3823f9fdac5f97d3be0d616b13))
+
 ## [0.39.1](https://github.com/getmilpa/admin/compare/v0.39.0...v0.39.1) (2026-12-20)
 
 
