@@ -38,7 +38,7 @@ final class SettingsSourceTest extends TestCase
             'fully qualified, so it works pasted as-is',
         );
         self::assertSame(['route', 'locale', 'middleware', 'secret', 'title'], array_column($snapshot['rows'], 'key'));
-        self::assertSame(['/milpa/admin', 'en', 'LoopbackOnlyMiddleware', 'derived', 'Milpa Admin'], array_column($snapshot['rows'], 'value'));
+        self::assertSame(['/milpa/admin', 'en', 'LoopbackOnlyMiddleware', 'ephemeral:process', 'Milpa Admin'], array_column($snapshot['rows'], 'value'));
         self::assertSame(['default', 'default', 'default', 'default', 'default'], array_column($snapshot['rows'], 'source'));
         self::assertSame([null, null, null, null, null], array_column($snapshot['rows'], 'declared'), 'nothing was refused');
     }
@@ -136,7 +136,7 @@ final class SettingsSourceTest extends TestCase
                 ['key' => 'route', 'value' => '/milpa/admin', 'source' => 'rejected', 'declared' => 'int'],
                 ['key' => 'locale', 'value' => 'en', 'source' => 'rejected', 'declared' => 'fr'],
                 ['key' => 'middleware', 'value' => 'LoopbackOnlyMiddleware', 'source' => 'rejected', 'declared' => 'string'],
-                ['key' => 'secret', 'value' => 'derived', 'source' => 'default', 'declared' => null],
+                ['key' => 'secret', 'value' => 'ephemeral:process', 'source' => 'default', 'declared' => null],
                 ['key' => 'title', 'value' => 'Milpa Admin', 'source' => 'rejected', 'declared' => '(empty)'],
             ],
             $snapshot['rows'],

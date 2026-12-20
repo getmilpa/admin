@@ -33,7 +33,7 @@ final class AdminSettingsTest extends TestCase
         self::assertSame([LoopbackOnlyMiddleware::class], $settings->middleware);
         self::assertSame('Milpa Admin', $settings->title);
         self::assertNotSame('', $settings->signingSecret());
-        self::assertSame($settings->signingSecret(), AdminSettings::fromConfig(null)->signingSecret(), 'derived secret is stable');
+        self::assertSame($settings->signingSecret(), AdminSettings::fromConfig(null)->signingSecret(), 'the process keeps a single fallback key');
         self::assertFalse($settings->declared());
         self::assertFalse($settings->malformed());
         self::assertSame([], $settings->rejected());
@@ -42,14 +42,15 @@ final class AdminSettingsTest extends TestCase
 
     public function testDeclaredValuesWin(): void
     {
+        $declared = bin2hex(random_bytes(32));
         $settings = AdminSettings::fromConfig(new Config([
-            'admin' => ['route' => 'panel/', 'locale' => 'es', 'middleware' => [], 'secret' => 'declared-secret', 'title' => 'Casa'],
+            'admin' => ['route' => 'panel/', 'locale' => 'es', 'middleware' => [], 'secret' => $declared, 'title' => 'Casa'],
         ]));
 
         self::assertSame('/panel', $settings->route);
         self::assertSame('es', $settings->locale);
         self::assertSame([], $settings->middleware, 'an empty list opens the panel on purpose');
-        self::assertSame('declared-secret', $settings->signingSecret());
+        self::assertSame($declared, $settings->signingSecret());
         self::assertSame('Casa', $settings->title);
         self::assertSame('/panel/s/plugins', $settings->sectionUrl('plugins'));
         self::assertSame('/panel/assets/tokens.css', $settings->assetUrl('tokens.css'));
@@ -142,7 +143,7 @@ final class AdminSettingsTest extends TestCase
 
     public function testSecretSourceNamesWhereTheSecretCameFromAndNeverTheValue(): void
     {
-        self::assertSame('derived', AdminSettings::fromConfig(null)->secretSource());
+        self::assertSame('ephemeral:process', AdminSettings::fromConfig(null)->secretSource());
 
         $admin = AdminSettings::fromConfig(new Config(['admin' => ['secret' => 'admin-s3cret'], 'live' => ['secret' => 'live-s3cret']]));
         self::assertSame('declared:admin.secret', $admin->secretSource(), 'admin.secret wins over live.secret');
@@ -157,7 +158,7 @@ final class AdminSettingsTest extends TestCase
 
         self::assertSame('declared:admin.secret', (new AdminSettings(secret: 'x'))->secretSource(), 'a secret given directly is the admin key\'s');
         self::assertSame('declared:live.secret', (new AdminSettings(secret: 'x', secretSource: AdminSettings::SECRET_LIVE))->secretSource());
-        self::assertSame('derived', (new AdminSettings(secretSource: AdminSettings::SECRET_LIVE))->secretSource(), 'no secret is derived whatever the hint says');
+        self::assertSame('ephemeral:process', (new AdminSettings(secretSource: AdminSettings::SECRET_LIVE))->secretSource(), 'a hint cannot declare a secret');
     }
 
     /**

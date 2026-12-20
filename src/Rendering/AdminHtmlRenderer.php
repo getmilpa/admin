@@ -586,7 +586,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             AdminSettings::SOURCE_REJECTED => ' mui-badge--danger',
             default => '',
         };
-        $sourceHtml = '<span class="mui-badge' . $badge . '">' . Html::escape($this->catalog->tr('settings.source.' . $source)) . '</span>';
         $rowClass = match (true) {
             $broken => ' class="admin-settings__row--unresolved"',
             $rejected => ' class="admin-settings__row--rejected"',
@@ -596,8 +595,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         return '<tr' . $rowClass . '>'
             . '<td><code>' . Html::escape($key) . '</code></td>'
             . '<td>' . $valueHtml . '</td>'
-            . '<td>' . $sourceHtml . '</td>'
-            . '</tr>';
+            . '<td><span class="mui-badge' . $badge . '">' . Html::escape($this->catalog->tr('settings.source.' . $source)) . '</span></td></tr>';
     }
 
     /** The catalog key for a secret's provenance token — never the secret, which never reaches this renderer. */
@@ -606,6 +604,8 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         return match ($source) {
             AdminSettings::SECRET_ADMIN => 'settings.secret.admin',
             AdminSettings::SECRET_LIVE => 'settings.secret.live',
+            AdminSettings::SECRET_STORAGE => 'settings.secret.storage',
+            AdminSettings::SECRET_PROCESS => 'settings.secret.process',
             default => 'settings.secret.derived',
         };
     }

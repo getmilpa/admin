@@ -66,6 +66,7 @@ use Milpa\Live\Security\HmacStateSigner;
 use Milpa\Live\Security\SignedXhtmlStateTransferCodec;
 use Milpa\Live\Transport\XhtmlStateTransferCodec;
 use Milpa\Runtime\Config;
+use Milpa\Runtime\Support\AppRoot;
 use Milpa\Runtime\Http\RouteProviderInterface;
 
 /**
@@ -79,7 +80,7 @@ use Milpa\Runtime\Http\RouteProviderInterface;
  *
  * What the app declares (`admin.*` in its config): `route` (default `/milpa/admin`), `locale` (`en`|`es`),
  * `middleware` (PSR-15 classes attached to every panel route; default {@see LoopbackOnlyMiddleware}),
- * `secret` (state signing; falls back to `live.secret`, then a derived one), `title`. Only a literally
+ * `secret` (state signing, else `live.secret` or a loopback key), `title`. Only a literally
  * empty `middleware` list opens the panel; any misdeclaration — a non-string entry, a map, a value that
  * is not a list, a class that does not exist or is not PSR-15 — makes every panel route fall back to
  * loopback-only, and the Settings section and the topbar chip say so (greenhouse decisions/0204).
@@ -109,7 +110,14 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
     public function boot(): void
     {
         $config = $this->tryGet(Config::class);
-        $settings = AdminSettings::fromConfig($config instanceof Config ? $config : null);
+        $registry = $this->container->getContainer();
+        $root = $registry->has(AppRoot::class) ? $registry->get(AppRoot::class) : null;
+        $wire = new AdminWire($root instanceof AppRoot ? $root->path : null);
+        $settings = AdminSettings::fromConfig($config instanceof Config ? $config : null, $wire);
+        $key = $settings->signingSecret();
+        if ($root instanceof AppRoot && $settings->secret !== '' && $wire->source() === AdminSettings::SECRET_PROCESS) {
+            throw new \RuntimeException('Make storage/admin-wire writable for persistent replay protection with a declared key.');
+        }
         $this->settings = $settings;
 
         // The update check's controller. It takes the CONTAINER and not a root: the Kernel is registered
@@ -129,8 +137,8 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
         $catalog = new Catalog($settings->locale);
         $codec = new SignedXhtmlStateTransferCodec(
             new XhtmlStateTransferCodec(),
-            new HmacStateSigner($settings->signingSecret()),
-            null,
+            new HmacStateSigner($key, clockSkewSeconds: AdminWire::SKEW),
+            $wire,
         );
         $projection = new ComposeProjection();
         $stack = new StackReader($this->container, new TcpProbe(), $projection, fallbackProvider: null);
@@ -141,10 +149,9 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
         // measured: the kernel is not registered yet while a plugin boots (greenhouse decisions/0269).
         $shell = new AdminShell($settings, $catalog, $codec, $events, $this->container);
         $page = new AdminPage($settings, $catalog);
-        // One key per page, one wire (greenhouse decisions/0211): the CSRF guard signs with the SAME secret
-        // that signs the state envelopes, so the boot a page issues is the boot the panel's own endpoint
-        // verifies — and a guest's component reaches it without a key of its own.
-        $csrf = new HmacCsrfGuard($settings->signingSecret());
+        // Guests sign state with the house key (0211). Only the panel issues
+        // and verifies its page CSRF token, so it can use a dedicated subkey.
+        $csrf = new HmacCsrfGuard($settings->csrfSecret());
 
         $this->container->registerService(
             AdminController::class,

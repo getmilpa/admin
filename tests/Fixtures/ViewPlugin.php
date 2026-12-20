@@ -14,7 +14,7 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Tests\Fixtures;
 
-use Milpa\Admin\AdminSettings;
+use Milpa\Runtime\Config;
 use Milpa\Admin\Section\AdminSection;
 use Milpa\Admin\Section\AdminSectionProvider;
 use Milpa\Admin\Section\DeclaredView;
@@ -31,9 +31,8 @@ use Milpa\Live\Transport\XhtmlStateTransferCodec;
  * live counters — one node repeated, so a shared module proves it is emitted once — plus, when asked, a
  * third root that throws while mounting, to see the panel contain it.
  *
- * It signs with the SAME key the panel does, because the wire is the panel's: `admin.secret`, else
- * `live.secret`, else the derived one ({@see AdminSettings::signingSecret()}). A guest that minted its own
- * key would emit envelopes the host's endpoint could not verify.
+ * This guest consumes the raw house key, independently of the host. Standalone
+ * render tests that provide no house need only their own short-lived signer.
  */
 #[PluginMetadata(version: '0.1.0', author: 'Test', site: 'https://example.test', name: 'View', type: 'Web')]
 final class ViewPlugin implements PluginInterface, AdminSectionProvider
@@ -47,9 +46,12 @@ final class ViewPlugin implements PluginInterface, AdminSectionProvider
 
     public function __construct(private readonly DIContainerInterface $container, private readonly bool $broken = false, ?StateTransferCodecInterface $codec = null)
     {
+        $registry = $container->getContainer();
+        $config = $registry->has(Config::class) ? $registry->get(Config::class) : null;
+        $key = $config instanceof Config ? $config->get('live.secret') : null;
         $this->codec = $codec ?? new SignedXhtmlStateTransferCodec(
             new XhtmlStateTransferCodec(),
-            new HmacStateSigner(AdminSettings::fromConfig(null)->signingSecret()),
+            new HmacStateSigner(\is_string($key) ? $key : random_bytes(32)),
             null,
         );
     }

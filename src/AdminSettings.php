@@ -25,7 +25,7 @@ use Psr\Http\Server\MiddlewareInterface;
  *
  * Every knob has a default that keeps a fresh app both safe and served: the panel lives at
  * `/milpa/admin`, speaks English, answers only to loopback, and signs component state with a
- * secret derived from this package unless the app declares one (`admin.secret`, else `live.secret`).
+ * random local key unless the app declares one (`admin.secret`, else `live.secret`).
  * Declaring is the whole interface — nothing here is read from the environment.
  *
  * The gate is the one knob the panel judges instead of copying. The rule: **only a literally empty
@@ -48,7 +48,10 @@ final readonly class AdminSettings
 
     public const SECRET_ADMIN = 'declared:admin.secret';
     public const SECRET_LIVE = 'declared:live.secret';
+    /** @deprecated Older snapshots can still name the previous default. */
     public const SECRET_DERIVED = 'derived';
+    public const SECRET_STORAGE = 'local:storage';
+    public const SECRET_PROCESS = 'ephemeral:process';
 
     public const GATE_LOOPBACK = 'loopback';
     public const GATE_CUSTOM = 'custom';
@@ -80,23 +83,25 @@ final readonly class AdminSettings
      * @param string                $route        the panel's mount point, an absolute local path
      * @param string                $locale       the language of the panel's own copy — one the {@see Catalog} carries
      * @param array<mixed>          $middleware   what the app DECLARED under `admin.middleware` when it declared an array: every entry as written, non-strings included, keys included when it was a map; `[]` when it declared no array at all — {@see self::malformed()} tells that apart from an empty list. See {@see self::effectiveMiddleware()} for what the routes get
-     * @param string                $secret       the HMAC secret that signs component state envelopes; empty derives one
+     * @param string                $secret       the declared state signing key, empty for a local panel
      * @param string                $title        the brand shown in the sidebar and the document title
      * @param array<string, string> $sources      per key, `config` when the app declared the value the panel is using; anything else, or a key left out, is `default`
      * @param bool                  $declared     whether the `admin` key exists in the app's config at all
-     * @param string|null           $secretSource where the secret came from (`declared:admin.secret`, `declared:live.secret`); null reads it from `$secret` — a declared secret is `admin.secret`'s, an empty one is derived
+     * @param string|null           $secretSource where the secret came from (`declared:admin.secret`, `declared:live.secret`); null reads it from `$secret` — a declared secret is `admin.secret`'s, an empty one stays local
      * @param array<string, string> $rejected     per key, what the app declared and the panel refused, described (the value for a string, the type otherwise) — a key listed here is `rejected` whatever `$sources` says
      */
     public function __construct(
         public string $route = self::DEFAULT_ROUTE,
         public string $locale = self::DEFAULT_LOCALE,
         public array $middleware = [LoopbackOnlyMiddleware::class],
+        #[\SensitiveParameter]
         public string $secret = '',
         public string $title = self::DEFAULT_TITLE,
         array $sources = [],
         private bool $declared = false,
         ?string $secretSource = null,
         array $rejected = [],
+        private AdminWire $wire = new AdminWire(),
     ) {
         $normalized = [];
         $defects = [];
@@ -110,7 +115,7 @@ final readonly class AdminSettings
         $this->sources = $normalized;
         $this->rejected = $defects;
         $this->secretSource = $secret === ''
-            ? self::SECRET_DERIVED
+            ? $this->wire->source()
             : ($secretSource === self::SECRET_LIVE ? self::SECRET_LIVE : self::SECRET_ADMIN);
     }
 
@@ -124,7 +129,7 @@ final readonly class AdminSettings
      * an empty title, a value of the wrong type — those the app DID write, so they are `rejected`, never
      * painted `default`. The middleware is kept exactly as declared; judging it is {@see self::effectiveMiddleware()}'s.
      */
-    public static function fromConfig(?Config $config): self
+    public static function fromConfig(?Config $config, AdminWire $wire = new AdminWire()): self
     {
         $admin = $config?->get('admin');
         $rawRoute = $config?->get('admin.route');
@@ -161,7 +166,7 @@ final readonly class AdminSettings
         [$secret, $secretSource] = match (true) {
             \is_string($adminSecret) && $adminSecret !== '' => [$adminSecret, self::SECRET_ADMIN],
             \is_string($liveSecret) && $liveSecret !== '' => [$liveSecret, self::SECRET_LIVE],
-            default => ['', self::SECRET_DERIVED],
+            default => ['', null],
         };
         $sources['secret'] = $secret === '' ? self::SOURCE_DEFAULT : self::SOURCE_CONFIG;
 
@@ -174,6 +179,7 @@ final readonly class AdminSettings
             sources: $sources,
             declared: \is_array($admin),
             secretSource: $secretSource,
+            wire: $wire,
             rejected: array_filter($rejected, static fn (?string $description): bool => $description !== null),
         );
     }
@@ -209,7 +215,7 @@ final readonly class AdminSettings
     /**
      * Where the signing secret came from — never the secret itself, not even a fragment.
      *
-     * @return string `declared:admin.secret` | `declared:live.secret` | `derived`
+     * @return string `declared:admin.secret` | `declared:live.secret` | `local:storage` | `ephemeral:process`
      */
     public function secretSource(): string
     {
@@ -346,10 +352,35 @@ final readonly class AdminSettings
         return $this->route . '/stack/compose.yml';
     }
 
-    /** The signing secret, derived when the app declared none — stable per install, never empty. */
+    /**
+     * Keep settings inspectable even for a broken declaration. Refuse to
+     * construct a wire before registering any service outside loopback.
+     * A size and repetition check can reject obvious mistakes. Only the
+     * operator knows whether the declared bytes came from a secure source.
+     */
     public function signingSecret(): string
     {
-        return $this->secret !== '' ? $this->secret : self::derivedSecret();
+        $key = $this->wireKey();
+
+        // A guest signs with the declared key itself (0211).
+        return $this->secret === '' ? hash_hmac('sha256', 'milpa/admin/state/v1', $key, true) : $key;
+    }
+
+    /** The panel owns issuance and verification of the page token. */
+    public function csrfSecret(): string
+    {
+        return hash_hmac('sha256', 'milpa/admin/csrf/v1', $this->wireKey(), true);
+    }
+
+    private function wireKey(): string
+    {
+        if (!\in_array(LoopbackOnlyMiddleware::class, $this->effectiveMiddleware(), true)
+            && (\strlen($this->secret) < 32 || \strlen(count_chars($this->secret, 3)) < 8
+                || preg_match('/\A(.{1,16})\1+\z/s', $this->secret) !== 0)) {
+            throw new \LogicException('Set admin.secret or live.secret from at least 32 random bytes before removing LoopbackOnlyMiddleware.');
+        }
+
+        return $this->secret !== '' ? $this->secret : $this->wire->localKey();
     }
 
     /**
@@ -379,10 +410,5 @@ final readonly class AdminSettings
         $normalized = '/' . trim($route, '/');
 
         return $normalized === '/' ? null : $normalized;
-    }
-
-    private static function derivedSecret(): string
-    {
-        return hash('sha256', __DIR__ . '|milpa-admin|signing');
     }
 }

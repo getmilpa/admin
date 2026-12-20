@@ -325,7 +325,7 @@ final class AdminHtmlRendererTest extends TestCase
         self::assertStringNotContainsString('Behind a passkey', $html, 'the notice is for a panel that IS behind one');
         self::assertSame(5, substr_count($html, '<span class="mui-badge">default</span>'), 'the five values, every one a default');
         self::assertStringNotContainsString('mui-badge--accent', $html);
-        self::assertStringContainsString('●●●</span>derived</td>', $html);
+        self::assertStringContainsString('●●●</span>ephemeral (this process)</td>', $html);
         self::assertStringContainsString('<option value="server">server (en)</option>', $html);
         self::assertStringNotContainsString('mui-alert--danger', $html);
     }
@@ -439,7 +439,7 @@ final class AdminHtmlRendererTest extends TestCase
             '<tr class="admin-settings__row--rejected"><td><code>title</code></td><td><code>Milpa Admin</code> <span class="admin-settings__declared">(declared: (empty))</span></td><td><span class="mui-badge mui-badge--danger">rejected</span></td></tr>',
             $html,
         );
-        self::assertStringContainsString('<tr><td><code>secret</code></td><td><span class="admin-settings__secret" aria-hidden="true">●●●</span>derived</td><td><span class="mui-badge">default</span></td></tr>', $html);
+        self::assertStringContainsString('<tr><td><code>secret</code></td><td><span class="admin-settings__secret" aria-hidden="true">●●●</span>ephemeral (this process)</td><td><span class="mui-badge">default</span></td></tr>', $html);
         self::assertSame(4, substr_count($html, 'mui-badge--danger'), 'four rejected sources, no unresolved badge');
         self::assertSame(1, substr_count($html, '<span class="mui-badge">default</span>'), 'only the secret is a plain default: nothing the app wrote is painted default');
         self::assertStringNotContainsString('has no admin key', $html, 'declared, so no empty state');
@@ -494,7 +494,7 @@ final class AdminHtmlRendererTest extends TestCase
 
         $empty = self::renderer('es')->render(self::settings([]), new RenderRequest(context: new ComponentContext(componentId: 'st6')))->output;
         self::assertStringContainsString('Corriendo enteramente en defaults', $empty);
-        self::assertStringContainsString('●●●</span>derivado', $empty);
+        self::assertStringContainsString('●●●</span>efímero (este proceso)', $empty);
 
         $viaContext = self::renderer('en')->render($component, new RenderRequest(context: new ComponentContext(componentId: 'st7', locale: 'es')))->output;
         self::assertStringContainsString('Preferencias del panel', $viaContext, 'the context locale wins over the catalog the renderer booted with');
@@ -836,7 +836,7 @@ final class AdminHtmlRendererTest extends TestCase
     {
         self::assertSame(1, preg_match('#<script type="application/milpa\+xhtml"[^>]*>(.*?)</script>#s', $html, $match), 'the envelope is on the page');
 
-        return self::codec()->decodeState($match[1]);
+        return self::codec()->decodeState($match[1] ?? '');
     }
 
     /**
