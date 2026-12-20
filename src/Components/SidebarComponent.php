@@ -117,29 +117,11 @@ final class SidebarComponent implements ComponentDefinitionInterface
      */
     public static function groups(mixed $items): array
     {
-        if (\is_string($items)) {
-            $decoded = json_decode($items, true);
-            $items = \is_array($decoded) ? $decoded : [];
-        }
-        if (!\is_array($items)) {
-            return [];
-        }
-
         $byGroup = [];
-        foreach ($items as $index => $item) {
-            if (!\is_array($item)) {
-                continue;
-            }
+        foreach (self::rows($items) as $index => $item) {
             $group = trim((string) ($item['group'] ?? ''));
-            $key = (string) ($item['key'] ?? $index);
-            $byGroup[$group === '' ? AdminSection::GROUP_APP : $group][] = [
-                'key' => $key,
-                'label' => (string) ($item['label'] ?? $key),
-                'href' => (string) ($item['href'] ?? '#'),
-                'icon' => (string) ($item['icon'] ?? ''),
-                // 🚨 NORMALISED HERE OR LOST HERE. This method rebuilds every item from named keys, so
-                // anything it does not name is dropped — which is what would have happened to the
-                // sections declared under this one, silently, leaving a gear with nothing behind it.
+            $byGroup[$group === '' ? AdminSection::GROUP_APP : $group][] = self::link($item, $index) + [
+                // Only top-level entries can open a second level of navigation.
                 'children' => self::children($item['children'] ?? []),
             ];
         }
@@ -156,6 +138,38 @@ final class SidebarComponent implements ComponentDefinitionInterface
     }
 
     /**
+     * Top-level markup attributes accept JSON. Keep the original keys when dropping
+     * malformed rows because a row without an explicit key uses its source index.
+     *
+     * @return array<array-key, array<array-key, mixed>>
+     */
+    private static function rows(mixed $value, bool $decodeJson = true): array
+    {
+        if ($decodeJson && \is_string($value)) {
+            $value = json_decode($value, true);
+        }
+
+        return \is_array($value) ? array_filter($value, \is_array(...)) : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $item
+     *
+     * @return array{key: string, label: string, href: string, icon: string}
+     */
+    private static function link(array $item, int|string $index): array
+    {
+        $key = (string) ($item['key'] ?? $index);
+
+        return [
+            'key' => $key,
+            'label' => (string) ($item['label'] ?? $key),
+            'href' => (string) ($item['href'] ?? '#'),
+            'icon' => (string) ($item['icon'] ?? ''),
+        ];
+    }
+
+    /**
      * The sections declared under an item, normalised the same way the item itself is.
      *
      * A child carries no `group`: it lists behind its parent's gear, not in a heading of its own. It
@@ -165,21 +179,9 @@ final class SidebarComponent implements ComponentDefinitionInterface
      */
     private static function children(mixed $children): array
     {
-        if (!\is_array($children)) {
-            return [];
-        }
         $out = [];
-        foreach ($children as $index => $child) {
-            if (!\is_array($child)) {
-                continue;
-            }
-            $key = (string) ($child['key'] ?? $index);
-            $out[] = [
-                'key' => $key,
-                'label' => (string) ($child['label'] ?? $key),
-                'href' => (string) ($child['href'] ?? '#'),
-                'icon' => (string) ($child['icon'] ?? ''),
-            ];
+        foreach (self::rows($children, decodeJson: false) as $index => $child) {
+            $out[] = self::link($child, $index);
         }
 
         return $out;
@@ -196,18 +198,8 @@ final class SidebarComponent implements ComponentDefinitionInterface
      */
     private static function versions(mixed $versions): array
     {
-        if (\is_string($versions)) {
-            $decoded = json_decode($versions, true);
-            $versions = \is_array($decoded) ? $decoded : [];
-        }
-        if (!\is_array($versions)) {
-            return [];
-        }
         $out = [];
-        foreach ($versions as $row) {
-            if (!\is_array($row)) {
-                continue;
-            }
+        foreach (self::rows($versions) as $row) {
             $name = trim((string) ($row['name'] ?? ''));
             $version = trim((string) ($row['version'] ?? ''));
             if ($name === '' || $version === '') {

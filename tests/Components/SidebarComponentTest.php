@@ -136,6 +136,27 @@ final class SidebarComponentTest extends TestCase
         self::assertSame([], SidebarComponent::groups([]));
     }
 
+    public function testOnlyMarkupAttributesDecodeJsonAndFilteredRowsKeepTheirOriginalKeys(): void
+    {
+        $items = [
+            'invalid',
+            ['children' => [false, ['children' => [['label' => 'too deep']]]]],
+            ['children' => '[{"label":"not an attribute"}]'],
+        ];
+        $state = (new SidebarComponent())->mount([
+            'items' => json_encode($items, \JSON_THROW_ON_ERROR),
+            'versions' => '[null,{"name":" milpa/admin ","version":" 1 "},{"name":"incomplete"}]',
+        ], new ComponentContext('s'));
+
+        self::assertSame([['key' => 'app', 'items' => [
+            ['key' => '1', 'label' => '1', 'href' => '#', 'icon' => '', 'children' => [
+                ['key' => '1', 'label' => '1', 'href' => '#', 'icon' => ''],
+            ]],
+            ['key' => '2', 'label' => '2', 'href' => '#', 'icon' => '', 'children' => []],
+        ]]], $state->meta['groups']);
+        self::assertSame([['name' => 'milpa/admin', 'version' => '1']], $state->meta['versions']);
+    }
+
     public function testItDeclaresNoActionAndSaysSoInsteadOfThrowing(): void
     {
         $component = new SidebarComponent();
