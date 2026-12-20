@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.39.1](https://github.com/getmilpa/admin/compare/v0.39.0...v0.39.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **admin:** protect panel signing keys and reject replayed state ([#141](https://github.com/getmilpa/admin/issues/141)) ([f27d823](https://github.com/getmilpa/admin/commit/f27d8233945bbbef7ee322bf3426c6420c426432))
+
 ## [0.39.0](https://github.com/getmilpa/admin/compare/v0.38.3...v0.39.0) (2026-12-19)
 
 ### Features
