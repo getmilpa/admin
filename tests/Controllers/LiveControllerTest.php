@@ -24,6 +24,7 @@ use Milpa\Http\Routing\HandlerReference;
 use Milpa\Http\Routing\Route;
 use Milpa\Http\Routing\RouteResult;
 use Milpa\Interfaces\Di\DIContainerInterface;
+use Milpa\Live\Security\HmacCsrfGuard;
 use Milpa\Runtime\Kernel;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
@@ -58,11 +59,41 @@ final class LiveControllerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         $body = self::json($response);
-        self::assertTrue($body['ok'] ?? false, json_encode($body));
+        self::assertTrue($body['ok'] ?? false);
         self::assertStringContainsString('data-count="2">2</div>', (string) ($body['html'] ?? ''), 'the wire re-rendered the guest\'s component with the renderer the guest declared');
         self::assertNotSame($envelope, (string) ($body['state'] ?? ''), 'and handed back a fresh envelope');
         self::assertSame('lab-a', $body['componentId'] ?? null);
         self::assertInstanceOf(Kernel::class, $plugin);
+    }
+
+    public function testTheGuestUsesTheHouseSignatureButOnlyThePanelCanIssueItsCsrfAndConsumeAnEnvelopeOnce(): void
+    {
+        $key = bin2hex(random_bytes(32));
+        [$host] = self::boot($key);
+        $page = (string) self::admin($host)->section(self::sectionRequest(ViewPlugin::SECTION))->getBody();
+        $boot = self::boot_payload($page);
+        $raw = new HmacCsrfGuard($key);
+        self::assertFalse($raw->verifyToken($boot['csrfToken'], $boot['sessionId'], $boot['endpoint']));
+        $payload = [
+            'action' => 'bump',
+            'state' => self::envelopeOf($page, 'lab-a'),
+            'sessionId' => $boot['sessionId'],
+            'csrfToken' => $boot['csrfToken'],
+        ];
+        $wrongPurpose = ['csrfToken' => $raw->issueToken($boot['sessionId'], $boot['endpoint'])] + $payload;
+        self::assertSame(403, self::wire($host)->live(self::action($wrongPurpose))->getStatusCode());
+
+        $first = self::wire($host)->live(self::action($payload));
+        self::assertSame(200, $first->getStatusCode());
+        [$next] = self::boot($key);
+        $replay = self::wire($next)->live(self::action($payload));
+        self::assertSame(409, $replay->getStatusCode());
+        self::assertSame('replay_detected', self::json($replay)['error'] ?? null);
+
+        $payload['state'] = self::json($first)['state'] ?? '';
+        $second = self::wire($next)->live(self::action($payload));
+        self::assertSame(200, $second->getStatusCode());
+        self::assertStringContainsString('data-count="3"', (string) (self::json($second)['html'] ?? ''));
     }
 
     /**
@@ -227,10 +258,10 @@ final class LiveControllerTest extends TestCase
      *
      * @return array{0: DIContainerInterface, 1: object}
      */
-    private static function boot(): array
+    private static function boot(?string $key = null): array
     {
         $container = new DIContainer();
-        $kernel = Kernel::boot(['root' => sys_get_temp_dir(), 'plugins' => [AdminPlugin::class, ViewPlugin::class], 'config' => [], 'container' => $container]);
+        $kernel = Kernel::boot(['root' => sys_get_temp_dir(), 'plugins' => [AdminPlugin::class, ViewPlugin::class], 'config' => ['live' => ['secret' => $key ?? bin2hex(random_bytes(32))]], 'container' => $container]);
         $container->registerService(Kernel::class, $kernel);
 
         return [$container, $kernel];
@@ -276,7 +307,7 @@ final class LiveControllerTest extends TestCase
     private static function boot_payload(string $page): array
     {
         self::assertSame(1, preg_match('~<script id="milpa-live-boot" type="application/json">(.*?)</script>~s', $page, $found), 'the page carries exactly one boot');
-        $payload = json_decode($found[1], true);
+        $payload = json_decode($found[1] ?? '', true, flags: \JSON_THROW_ON_ERROR);
         self::assertIsArray($payload);
 
         return [

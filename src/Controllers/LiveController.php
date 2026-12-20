@@ -41,13 +41,10 @@ use Psr\Http\Message\ServerRequestInterface;
  * envelope minted while painting a page RESOLVES here, and a `RenderEffect` from a host component can
  * repaint a guest's.
  *
- * **Resolving is not verifying, and the key is the app's.** This endpoint verifies with the PANEL's codec
- * ({@see AdminSettings::signingSecret()} — `admin.secret`, else `live.secret`, else one derived from this
- * install), while a guest's renderer signed with the guest package's own key. An app that declares neither
- * gives the two different derived keys, and a guest's envelope is refused `400 invalid_signature` — loud,
- * per call, never silent. Declaring one house key (`live.secret`) is what makes host and guest sign alike;
- * measured both ways on a fresh app. The residue is named in the README: {@see \Milpa\Admin\Section\DeclaredView}
- * does not receive the panel's codec, so a guest cannot borrow the host's key without the app saying so.
+ * A guest signs with the house's declared `live.secret`. The panel verifies
+ * with that same key unless `admin.secret` overrides it. A local random key
+ * belongs solely to the panel. A mismatched key yields `400 invalid_signature`
+ * and an already consumed envelope yields `409 replay_detected`.
  *
  * **Behind the same door.** The route carries the panel's effective middleware stack — the gate of
  * greenhouse decisions/0204 and 0206, whatever the app declared — because a wire outside the door would

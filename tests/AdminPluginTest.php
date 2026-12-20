@@ -301,14 +301,14 @@ final class AdminPluginTest extends TestCase
 
     public function testThroughTheKernelALiterallyEmptyListIsTheOneDeclarationThatOpensThePanel(): void
     {
-        $open = self::dispatch(['admin' => ['middleware' => []]], '10.0.0.5');
+        $open = self::dispatch(['admin' => ['middleware' => [], 'secret' => bin2hex(random_bytes(32))]], '10.0.0.5');
         self::assertSame(200, $open->getStatusCode(), 'the control: [] opens, on purpose');
         self::assertStringContainsString('data-gate="open">gate: open</span>', (string) $open->getBody());
 
         self::assertSame(403, self::dispatch([], '10.0.0.5')->getStatusCode(), 'no admin key: loopback-only');
         self::assertSame(200, self::dispatch([], '127.0.0.1')->getStatusCode());
 
-        $custom = self::dispatch(['admin' => ['middleware' => [AllowAllMiddleware::class]]], '10.0.0.5');
+        $custom = self::dispatch(['admin' => ['middleware' => [AllowAllMiddleware::class], 'secret' => bin2hex(random_bytes(32))]], '10.0.0.5');
         self::assertSame(200, $custom->getStatusCode(), 'a real PSR-15 gate is carried as declared');
         self::assertStringContainsString('data-gate="custom">gate: custom</span>', (string) $custom->getBody());
     }
@@ -321,7 +321,7 @@ final class AdminPluginTest extends TestCase
      */
     public function testThroughTheKernelThePasskeyGateIsNamedAsSuchAndTheTopbarSaysWhoSignedIn(): void
     {
-        $response = self::dispatch(['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE]]], '10.0.0.5');
+        $response = self::dispatch(['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE], 'secret' => bin2hex(random_bytes(32))]], '10.0.0.5');
         self::assertSame(200, $response->getStatusCode(), 'the gate named in config is the one that ran, and it let this request through');
         $html = (string) $response->getBody();
         self::assertStringContainsString(
@@ -331,11 +331,11 @@ final class AdminPluginTest extends TestCase
         );
         self::assertStringNotContainsString('gate: custom', $html);
 
-        $plain = (string) self::dispatch(['admin' => ['middleware' => [AllowAllMiddleware::class]]], '10.0.0.5')->getBody();
+        $plain = (string) self::dispatch(['admin' => ['middleware' => [AllowAllMiddleware::class], 'secret' => bin2hex(random_bytes(32))]], '10.0.0.5')->getBody();
         self::assertStringNotContainsString('data-principal="', $plain, 'the control: a gate that authenticates nobody leaves nobody to show (the chip\'s class is named by the stylesheet on every page; its data attribute only by the chip)');
         self::assertStringNotContainsString('signed in as', $plain);
 
-        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE]]]);
+        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE], 'secret' => bin2hex(random_bytes(32))]]);
         $admin = self::admin($container);
         self::assertSame([AdminSettings::PASSKEY_GATE], $admin->routes()[0]->middleware, 'carried as declared');
         self::assertSame('custom', $admin->settings()->gateKind());
@@ -357,7 +357,7 @@ final class AdminPluginTest extends TestCase
      */
     public function testASectionRouteShowsTheActorTheGateLeftOnTheRequest(): void
     {
-        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE]]]);
+        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE], 'secret' => bin2hex(random_bytes(32))]]);
         $controller = $container->get(AdminController::class);
         \assert($controller instanceof AdminController);
 
@@ -386,10 +386,10 @@ final class AdminPluginTest extends TestCase
      */
     public function testThePrincipalTheGateLeftOnTheRequestReachesAForeignSectionsContext(): void
     {
-        [$container] = self::boot([AdminPlugin::class, HolaPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE]]]);
+        [$container] = self::boot([AdminPlugin::class, HolaPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE], 'secret' => bin2hex(random_bytes(32))]]);
         $controller = $container->get(AdminController::class);
         \assert($controller instanceof AdminController);
-        EchoComponent::$lastContext = null;
+        self::resetGuestContext();
 
         $signed = $controller->section(self::sectionRequest('echo')->withAttribute(RequestPrincipal::ATTRIBUTE, PasskeyGateStub::context('passkey:rod')));
         self::assertSame(200, $signed->getStatusCode());
@@ -407,8 +407,8 @@ final class AdminPluginTest extends TestCase
         self::assertNull($context->principal, 'the control: no attribute on the request, nobody in the context');
         self::assertSame('es', $context->locale, 'the request\'s language reaches the context too');
 
-        [, $kernel] = self::boot([AdminPlugin::class, HolaPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE]]]);
-        EchoComponent::$lastContext = null;
+        [, $kernel] = self::boot([AdminPlugin::class, HolaPlugin::class], ['admin' => ['middleware' => [AdminSettings::PASSKEY_GATE], 'secret' => bin2hex(random_bytes(32))]]);
+        self::resetGuestContext();
         $response = (new RequestHandler($kernel, new Psr17Factory()))->handle(new ServerRequest('GET', '/milpa/admin/s/echo', [], null, '1.1', ['REMOTE_ADDR' => '10.0.0.5']));
         self::assertSame(200, $response->getStatusCode());
         self::assertSame(PasskeyGateStub::PRINCIPAL, EchoComponent::$lastContext?->principal, 'what the gate left on the request, through routing and the middleware stack');
@@ -508,7 +508,7 @@ final class AdminPluginTest extends TestCase
 
     public function testACustomGateThatExistsIsCarriedAsDeclaredAndAnOpenOneStaysOpen(): void
     {
-        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AllowAllMiddleware::class]]]);
+        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [AllowAllMiddleware::class], 'secret' => bin2hex(random_bytes(32))]]);
         $admin = self::admin($container);
         $controller = $container->get(AdminController::class);
         \assert($controller instanceof AdminController);
@@ -521,7 +521,7 @@ final class AdminPluginTest extends TestCase
         self::assertStringNotContainsString('mui-badge--danger', $html);
         self::assertStringNotContainsString('has no admin key', $html);
 
-        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => []]]);
+        [$container] = self::boot([AdminPlugin::class], ['admin' => ['middleware' => [], 'secret' => bin2hex(random_bytes(32))]]);
         self::assertSame([], self::admin($container)->routes()[0]->middleware, 'the app opened the panel on purpose');
         self::assertSame('open', self::admin($container)->settings()->gateKind());
     }
@@ -538,7 +538,7 @@ final class AdminPluginTest extends TestCase
         self::assertStringContainsString('<pre class="admin-snippet"><code>', $html);
         self::assertStringContainsString("LoopbackOnlyMiddleware::class]],\n// or, behind milpa/app-runtime&#039;s PasskeyPlugin (app-runtime &gt;= 0.117), replace the middleware entry — the same key with the passkey gate:\n&#039;admin&#039; =&gt; [&#039;route&#039; =&gt; &#039;/milpa/admin&#039;, &#039;locale&#039; =&gt; &#039;en&#039;, &#039;middleware&#039; =&gt; [\\Milpa\\AppRuntime\\Web\\PasskeyGateMiddleware::class]],</code></pre>", $html, 'and the passkey gate as the alternative: the instruction, then the whole key on its own line');
         self::assertSame(5, substr_count($html, '<span class="mui-badge">default</span>'));
-        self::assertStringContainsString('●●●</span>derived</td>', $html);
+        self::assertStringContainsString('●●●</span>local (private storage)</td>', $html);
         self::assertStringContainsString('data-gate="loopback">gate: loopback</span>', $html);
         self::assertStringContainsString('<script data-admin-prefs="early">', $html);
         self::assertStringContainsString('<script data-admin-prefs="delegated">', $html);
@@ -717,7 +717,7 @@ final class AdminPluginTest extends TestCase
 
     public function testDeclaredConfigMovesTheMountPointAndTheLanguage(): void
     {
-        [$container] = self::boot([AdminPlugin::class], ['admin' => ['route' => '/panel', 'locale' => 'es', 'middleware' => []]]);
+        [$container] = self::boot([AdminPlugin::class], ['admin' => ['route' => '/panel', 'locale' => 'es', 'middleware' => [], 'secret' => bin2hex(random_bytes(32))]]);
         $controller = $container->get(AdminController::class);
         \assert($controller instanceof AdminController);
 
@@ -754,6 +754,12 @@ final class AdminPluginTest extends TestCase
         $container->registerService(Kernel::class, $kernel);
 
         return [$container, $kernel];
+    }
+
+    /** A foreign renderer sets this only when it actually mounts. */
+    private static function resetGuestContext(): void
+    {
+        EchoComponent::$lastContext = null;
     }
 
     private static function sectionRequest(string $id, string $query = ''): ServerRequest

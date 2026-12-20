@@ -75,7 +75,7 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
         $catalogue = SectionCatalogue::discover([$plugin]);
 
         self::assertSame('house', $catalogue->first()?->id, 'the landing is a decision, not the lowest number that happened to win');
-        self::assertSame(HouseComponent::NAME, $catalogue->first()?->component);
+        self::assertSame(HouseComponent::NAME, $catalogue->first()->component);
         $ids = array_map(static fn ($s): string => $s->id, $catalogue->sections());
         self::assertContains('plugins', $ids, 'the class table keeps its own section');
         self::assertSame(['house', 'plugins'], \array_slice($ids, 0, 2), 'and the house comes before it');
@@ -173,7 +173,6 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
     {
         $renderer = new AdminHtmlRenderer(self::codec(), new Catalog(), AdminSettings::fromConfig(null));
         $method = new \ReflectionMethod($renderer, 'houseNextMove');
-        $method->setAccessible(true);
 
         [$says, $command] = $method->invoke(
             $renderer,
@@ -192,7 +191,6 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
     {
         $renderer = new AdminHtmlRenderer(self::codec(), new Catalog(), AdminSettings::fromConfig(null));
         $method = new \ReflectionMethod($renderer, 'houseNextMove');
-        $method->setAccessible(true);
 
         self::assertSame('php bin/coa capabilities:refresh', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [], 'registry index derived …, offline floor beneath')[1]);
         self::assertSame('php bin/coa capabilities:enable milpa/agent --sign', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [['id' => 'admin']], 'registry index derived …')[1]);
@@ -203,7 +201,6 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
     {
         $renderer = new AdminHtmlRenderer(self::codec(), new Catalog(), AdminSettings::fromConfig(null));
         $method = new \ReflectionMethod($renderer, 'house');
-        $method->setAccessible(true);
 
         $component = new HouseComponent(new HouseSource(new DIContainer(), AdminSettings::fromConfig(null), new PluginsSource(new DIContainer()), new RoutesSource(new DIContainer(), null)));
         $state = $component->mount([], new ComponentContext('milpa-admin-section-house', route: '/milpa/admin'));
@@ -292,6 +289,36 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
         }
     }
 
+    public function testTheHomeOffersAnUpdateOnlyWhenThereIsAChangeItCanApply(): void
+    {
+        $house = ['divergence' => ['born' => 'v1', 'customized' => 0, 'deleted' => 0, 'untouched' => 1]];
+        $unasked = $this->paintState($house);
+        self::assertStringContainsString('admin-fwcheck', $unasked);
+        self::assertStringContainsString('Nobody has asked the registry', $unasked);
+
+        $release = ['latest' => 'v2', 'summary' => ['actionable' => 1]];
+        $rows = [['path' => 'unchanged.php', 'status' => 'settled']];
+        self::assertStringContainsString('Nothing would need a decision', $this->paintState($house + [
+            'reconciliation' => $release + ['rows' => $rows],
+        ]));
+
+        $rows[] = ['path' => '<ours>.php', 'status' => 'conflicted'];
+        $conflict = $this->paintState($house + ['reconciliation' => $release + ['rows' => $rows]]);
+        self::assertStringContainsString('&lt;ours&gt;.php', $conflict);
+        self::assertStringNotContainsString('unchanged.php', $conflict);
+        self::assertStringNotContainsString('admin-fwapply"', $conflict);
+
+        $rows[] = ['path' => 'new.php', 'status' => 'added'];
+        $offered = $this->paintState([
+            'divergence' => ['born' => 'v1', 'customized' => 1, 'deleted' => 0, 'untouched' => 0],
+            'divergenceRows' => [['path' => 'local.php', 'status' => 'customized']],
+            'reconciliation' => $release + ['rows' => $rows],
+        ]);
+        self::assertStringContainsString('local.php', $offered);
+        self::assertStringContainsString('new.php', $offered);
+        self::assertStringContainsString('admin-fwapply"', $offered);
+    }
+
     // ── fixtures ────────────────────────────────────────────────────────────────────────────────
 
     /**
@@ -311,12 +338,15 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
         return (string) preg_replace('#<[^>]+>#', '', $withBreaks);
     }
 
-    /** The painter, driven from a state written here — so a case can carry rows a real app might not. */
+    /**
+     * The painter, driven from a state written here — so a case can carry rows a real app might not.
+     *
+     * @param array<string, mixed> $data
+     */
     private function paintState(array $data, ?string $principal = null, string $locale = 'en'): string
     {
         $renderer = new AdminHtmlRenderer(self::codec(), new Catalog($locale), AdminSettings::fromConfig(null));
         $method = new \ReflectionMethod($renderer, 'house');
-        $method->setAccessible(true);
 
         return (string) $method->invoke($renderer, new StateSnapshot(
             'milpa-admin-section-house',
@@ -327,7 +357,11 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
         ));
     }
 
-    /** An app root, with the foundation the case wants — or none at all when given null. */
+    /**
+     * An app root, with the foundation the case wants — or none at all when given null.
+     *
+     * @param array<string, mixed>|null $foundation
+     */
     private function app(?array $foundation): string
     {
         $root = sys_get_temp_dir() . '/milpa-house-' . bin2hex(random_bytes(5));

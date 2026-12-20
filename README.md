@@ -264,24 +264,29 @@ MilpaLive.register('desktopConversation', function (config) { return { /* … */
 A component that ACTS needs somewhere to act. The panel mounts **one** live endpoint over the **same** registry the
 page compiled with, so one endpoint re-renders the host's components and every guest's.
 
-**The key is the app's, not the panel's — say it out loud.** The wire verifies with the panel's key (`admin.secret`,
-else `live.secret`, else one derived from this install), and every guest signs with *its own* package's key
-(the guest's, else `live.secret`, else one derived from *its* install). So an envelope a guest's renderer signed
-while painting a page comes back verified **only when host and guest sign with one key** — which is what declaring
-a single house key does:
+**Use one house key for state.** Set `live.secret` using the house's secret store so
+the panel can verify envelopes signed by guests such as Agent Workspace (0211).
+`admin.secret` takes precedence when the panel has its own key. A guest must then
+sign with that same key. The panel issues and verifies CSRF tokens with a
+separate purpose-specific key. Reload open pages after the upgrade or a key rotation.
 
-```php
-// config/app.php
-'live' => ['secret' => getenv('MILPA_LIVE_SECRET') ?: ''],
-```
+**Before removing the loopback gate**, declare a secret generated from at least
+32 random bytes, for example the output of `bin2hex(random_bytes(32))`, outside
+version control. This also applies to a passkey gate or an empty middleware list.
+Boot rejects missing, short and plainly repetitive keys. The runtime checks the
+effective middleware, without guessing network exposure from a request.
 
-Measured on a fresh app with **neither** declared: posting the page's own `desktop-tabs` and `desktop-conversation`
-envelopes to `POST /milpa/admin/live` → `400 {"ok":false,"error":"invalid_signature"}` both times, while the
-panel's own `admin-sidebar` envelope decodes fine (the positive control: the refusal is the key, not the wire).
-With `live.secret` declared, the same `desktop-tabs` action → `200` with the surface re-rendered and a fresh
-envelope. The refusal is loud and per call, never silent. The residue is on this side and named as such:
-`DeclaredView` does not receive the panel's own codec, so a guest cannot sign with the host's key unless the app
-says so.
+On loopback without a declared secret the panel creates one random key per
+house under `storage/admin-wire/` (directory `0700`, key `0600`). The framework
+and this directory's own ignore file exclude the contents from version control.
+A host without writable storage can only use an ephemeral local key. Its lifetime
+is the current PHP process or request, so use a writable house for multi-request
+flows. A house with a declared key needs writable storage for replay protection.
+
+Each verified envelope can be presented once. Reuse the fresh envelope from
+each successful response. A repeated envelope returns `409 replay_detected`
+and a mismatched signature returns `400 invalid_signature`. Reload the page
+to obtain fresh state if a response was lost.
 
 ```
 POST /milpa/admin/live      {action, payload, state, sessionId, csrfToken}  →  {ok, html, state, effects}
@@ -354,7 +359,7 @@ Everything under the `admin` key of the app's config; every knob has a safe defa
 | `admin.route` | `/milpa/admin` | the mount point |
 | `admin.locale` | `en` | the panel's own copy — `en` or `es` |
 | `admin.middleware` | `[LoopbackOnlyMiddleware::class]` | PSR-15 classes attached to **every** panel route, outermost first. The default answers only to loopback; declare your passkey/scope gate here. Only a literally empty list `[]` opens the panel. |
-| `admin.secret` | `live.secret`, else derived | the HMAC secret that signs component state |
+| `admin.secret` | `live.secret`, else a random local key on loopback | the HMAC secret that signs component state |
 | `admin.title` | `Milpa Admin` | the brand in the sidebar and the document title |
 
 Assets (design tokens, bundle, the `milpa/live-web` client runtime and Alpine) are served by the panel itself under
@@ -367,7 +372,7 @@ with a `default`, `config` or `rejected` badge — and never writes it: changing
 operation, not a form. A value the app declared and the panel refused (a locale the catalog lacks, a route or title
 of the wrong type, a gate that is not a list) is `rejected`, with the effective value in the row and what was
 declared next to it — never painted `default`. The secret shows only where it came from (`declared (admin.secret)`,
-`declared (live.secret)`, `derived`), never the value. A fresh app with no `admin` key sees five defaults and the
+`declared (live.secret)`, `local (private storage)` or `ephemeral (this process)`), never the value. A fresh app with no `admin` key sees five defaults and the
 exact snippet to paste. Above the table, **Panel preferences** — theme (`dark · light · system`) and density, this
 browser only, applied instantly and never sent to the server; and a language override, sent as `?lang=` with each
 request and never stored on the server — live in `localStorage` under `milpa.admin.prefs`.

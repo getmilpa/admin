@@ -60,11 +60,13 @@ use Milpa\Interfaces\Di\DIContainerInterface;
 use Milpa\Interfaces\Event\DeclaredEvents;
 use Milpa\Interfaces\Event\MilpaEventDispatcherInterface;
 use Milpa\Interfaces\Plugin\PluginInterface;
+use Milpa\Live\Contracts\Component\ComponentDefinitionInterface;
 use Milpa\Live\Security\HmacCsrfGuard;
 use Milpa\Live\Security\HmacStateSigner;
 use Milpa\Live\Security\SignedXhtmlStateTransferCodec;
 use Milpa\Live\Transport\XhtmlStateTransferCodec;
 use Milpa\Runtime\Config;
+use Milpa\Runtime\Support\AppRoot;
 use Milpa\Runtime\Http\RouteProviderInterface;
 
 /**
@@ -78,7 +80,7 @@ use Milpa\Runtime\Http\RouteProviderInterface;
  *
  * What the app declares (`admin.*` in its config): `route` (default `/milpa/admin`), `locale` (`en`|`es`),
  * `middleware` (PSR-15 classes attached to every panel route; default {@see LoopbackOnlyMiddleware}),
- * `secret` (state signing; falls back to `live.secret`, then a derived one), `title`. Only a literally
+ * `secret` (state signing, else `live.secret` or a loopback key), `title`. Only a literally
  * empty `middleware` list opens the panel; any misdeclaration — a non-string entry, a map, a value that
  * is not a list, a class that does not exist or is not PSR-15 — makes every panel route fall back to
  * loopback-only, and the Settings section and the topbar chip say so (greenhouse decisions/0204).
@@ -108,7 +110,14 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
     public function boot(): void
     {
         $config = $this->tryGet(Config::class);
-        $settings = AdminSettings::fromConfig($config instanceof Config ? $config : null);
+        $registry = $this->container->getContainer();
+        $root = $registry->has(AppRoot::class) ? $registry->get(AppRoot::class) : null;
+        $wire = new AdminWire($root instanceof AppRoot ? $root->path : null);
+        $settings = AdminSettings::fromConfig($config instanceof Config ? $config : null, $wire);
+        $key = $settings->signingSecret();
+        if ($root instanceof AppRoot && $settings->secret !== '' && $wire->source() === AdminSettings::SECRET_PROCESS) {
+            throw new \RuntimeException('Make storage/admin-wire writable for persistent replay protection with a declared key.');
+        }
         $this->settings = $settings;
 
         // The update check's controller. It takes the CONTAINER and not a root: the Kernel is registered
@@ -128,105 +137,21 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
         $catalog = new Catalog($settings->locale);
         $codec = new SignedXhtmlStateTransferCodec(
             new XhtmlStateTransferCodec(),
-            new HmacStateSigner($settings->signingSecret()),
-            null,
+            new HmacStateSigner($key, clockSkewSeconds: AdminWire::SKEW),
+            $wire,
         );
-        $renderer = new AdminHtmlRenderer($codec, $catalog, $settings);
         $projection = new ComposeProjection();
         $stack = new StackReader($this->container, new TcpProbe(), $projection, fallbackProvider: null);
-        // ONE INSTANCE OF EACH SOURCE, shared by the section that owns it and by the home that
-        // summarises it. Two instances would be two ways to count one thing, which is how a panel
-        // ends up disagreeing with itself about how many plugins it boots.
-        $pluginsSource = new PluginsSource($this->container);
-        $routesSource = new RoutesSource($this->container, $this);
-
-        $this->sections = [
-            // THE SCREEN THE PANEL OPENS ON, and it is first BY DECISION rather than by arithmetic.
-            // Plugins used to be the home because `order: 10` won a flat `(order, id)` sort — nobody
-            // chose it — so a human who had just installed the framework met a table of PHP class
-            // names (greenhouse decisions/0264). The table is not wrong; Plugins is where it belongs.
-            new AdminSection(
-                id: HouseComponent::SECTION,
-                title: 'nav.house',
-                component: HouseComponent::NAME,
-                order: 5,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new HouseComponent(new HouseSource($this->container, $settings, $pluginsSource, $routesSource)),
-                renderer: $renderer,
-                icon: '⌂',
-            ),
-            new AdminSection(
-                id: 'plugins',
-                title: 'nav.plugins',
-                component: PluginsComponent::NAME,
-                order: 10,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new PluginsComponent($pluginsSource),
-                renderer: $renderer,
-                icon: '▣',
-            ),
-            new AdminSection(
-                id: 'routes',
-                title: 'nav.routes',
-                component: RoutesComponent::NAME,
-                order: 20,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new RoutesComponent($routesSource),
-                renderer: $renderer,
-                icon: '⇢',
-            ),
-            new AdminSection(
-                id: IdentityComponent::SECTION,
-                title: 'nav.identity',
-                component: IdentityComponent::NAME,
-                order: 22,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new IdentityComponent($routesSource, $settings),
-                renderer: $renderer,
-                icon: '⚿',
-            ),
-            new AdminSection(
-                id: 'settings',
-                title: 'nav.settings',
-                component: SettingsComponent::NAME,
-                order: 25,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new SettingsComponent(new SettingsSource($settings)),
-                renderer: $renderer,
-                icon: '◎',
-            ),
-            new AdminSection(
-                id: 'stack',
-                title: 'nav.stack',
-                component: StackComponent::NAME,
-                order: 30,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new StackComponent($stack),
-                renderer: $renderer,
-                icon: '▤',
-            ),
-            new AdminSection(
-                id: DevToolsComponent::SECTION,
-                title: 'nav.devtools',
-                component: DevToolsComponent::NAME,
-                order: 40,
-                group: AdminSection::GROUP_ADMIN,
-                definition: new DevToolsComponent(new DevToolsSource($this->container)),
-                renderer: $renderer,
-                icon: '◇',
-            ),
-        ];
-
+        $this->sections = $this->nativeSections($settings, new AdminHtmlRenderer($codec, $catalog, $settings), $stack);
         $this->states = new AdminSectionStates($this->container, $this, $codec, $settings->route, $events);
 
         // The container, so the shell's footer can ask the kernel for the app's root AT RENDER TIME —
         // measured: the kernel is not registered yet while a plugin boots (greenhouse decisions/0269).
         $shell = new AdminShell($settings, $catalog, $codec, $events, $this->container);
         $page = new AdminPage($settings, $catalog);
-        // One key per page, one wire (greenhouse decisions/0211): the CSRF guard signs with the SAME secret
-        // that signs the state envelopes, so the boot a page issues is the boot the panel's own endpoint
-        // verifies — and a guest's component reaches it without a key of its own.
-        $csrf = new HmacCsrfGuard($settings->signingSecret());
+        // Guests sign state with the house key (0211). Only the panel issues
+        // and verifies its page CSRF token, so it can use a dedicated subkey.
+        $csrf = new HmacCsrfGuard($settings->csrfSecret());
 
         $this->container->registerService(
             AdminController::class,
@@ -245,6 +170,38 @@ final class AdminPlugin implements PluginInterface, RouteProviderInterface, Admi
         if (!$this->container->getContainer()->has(LoopbackOnlyMiddleware::class)) {
             $this->container->registerService(LoopbackOnlyMiddleware::class, new LoopbackOnlyMiddleware($catalog));
         }
+    }
+
+    /**
+     * Home and the sections it summarizes must see the same sources. Keep home
+     * first deliberately (0264). The definition owns its component name.
+     *
+     * @return list<AdminSection>
+     */
+    private function nativeSections(AdminSettings $settings, AdminHtmlRenderer $renderer, StackReader $stack): array
+    {
+        $plugins = new PluginsSource($this->container);
+        $routes = new RoutesSource($this->container, $this);
+        $section = static fn (string $id, int $order, string $icon, ComponentDefinitionInterface $definition): AdminSection => new AdminSection(
+            id: $id,
+            title: 'nav.' . $id,
+            component: $definition::contract()->name,
+            order: $order,
+            group: AdminSection::GROUP_ADMIN,
+            definition: $definition,
+            renderer: $renderer,
+            icon: $icon,
+        );
+
+        return [
+            $section(HouseComponent::SECTION, 5, '⌂', new HouseComponent(new HouseSource($this->container, $settings, $plugins, $routes))),
+            $section('plugins', 10, '▣', new PluginsComponent($plugins)),
+            $section('routes', 20, '⇢', new RoutesComponent($routes)),
+            $section(IdentityComponent::SECTION, 22, '⚿', new IdentityComponent($routes, $settings)),
+            $section('settings', 25, '◎', new SettingsComponent(new SettingsSource($settings))),
+            $section('stack', 30, '▤', new StackComponent($stack)),
+            $section(DevToolsComponent::SECTION, 40, '◇', new DevToolsComponent(new DevToolsSource($this->container))),
+        ];
     }
 
     /**
