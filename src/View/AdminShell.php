@@ -254,6 +254,9 @@ final class AdminShell
             'dashboard-topbar' => ['childrenHtml' => $this->chips($principal)],
             'dashboard-main' => ['childrenHtml' => $headerHtml . "\n" . self::body($sectionHtml, self::COMPONENT_ID . '-header')],
         ];
+        // The main slot now owns the complete body. Release the unwrapped
+        // transcript before the dashboard renders its nested templates.
+        unset($sectionHtml, $headerHtml);
         $compiled = $book->compiler($defaults)->compile($shell->markup, $context);
         $assets = $assets->merge($compiled->clientAssets());
         $shell->html = $compiled->output;
