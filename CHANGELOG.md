@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.40.1](https://github.com/getmilpa/admin/compare/v0.40.0...v0.40.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **admin:** release ledger locks before rendering the dashboard ([#152](https://github.com/getmilpa/admin/issues/152)) ([f9af206](https://github.com/getmilpa/admin/commit/f9af2061f4b9292a2db84364c926e8e83259ed31))
+
 ## [0.40.0](https://github.com/getmilpa/admin/compare/v0.39.2...v0.40.0) (2026-12-22)
 
 
