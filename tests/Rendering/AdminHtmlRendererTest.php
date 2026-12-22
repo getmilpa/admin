@@ -752,6 +752,25 @@ final class AdminHtmlRendererTest extends TestCase
         self::assertStringContainsString('This session has no painted event yet.', $html);
     }
 
+    public function testTheTimelineEscapesUnknownKindsFlagsAndDetailsAndRetainsTheirOrder(): void
+    {
+        $state = new StateSnapshot('d9', DevToolsComponent::NAME, '1', [
+            'view' => 'session', 'session' => 'visible', 'available' => true, 'source' => 'ledger',
+            'row' => ['id' => 'visible'], 'found' => true,
+            'events' => [
+                ['kind' => '<first>', 'flags' => [42, '<new>'], 'when' => '', 'detail' => 'a&b'],
+                ['kind' => 'second', 'detail' => '<last>'],
+            ],
+        ]);
+        $html = self::renderer()->render(self::devtools(), self::request($state))->output;
+        self::assertStringContainsString(
+            '<tr><td>—</td><td>&lt;first&gt; <span class="mui-badge">&lt;new&gt;</span></td><td>a&amp;b</td></tr>'
+            . '<tr><td>—</td><td>second</td><td>&lt;last&gt;</td></tr>',
+            $html,
+        );
+        self::assertSame(['view' => 'session', 'session' => 'visible'], self::envelopeOf($html)->data);
+    }
+
     public function testDevToolsDrillDownOfAnUnknownOrUnreadableOrUnavailableSessionIsANoticeWithTheWayBack(): void
     {
         $component = self::devtools();

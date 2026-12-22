@@ -20,7 +20,7 @@ use Milpa\EventStore\Event;
 /**
  * Read the file behind the Dev tools views without changing the agent's replay contract.
  *
- * One shared lock covers a single pass. Blank lines carry no fact, malformed lines count once, and
+ * The lock covers the size check. Blank lines carry no fact, malformed lines count once, and
  * valid events keep their original order at equal sequence numbers. A missing file is an empty ledger.
  * The registered stores have their own replay rules and never enter this reader.
  *
@@ -39,21 +39,45 @@ final class DevToolsLedger
         if (!is_file($path)) {
             return ['streams' => [], 'unreadable' => 0];
         }
-        $handle = fopen($path, 'r');
-        if ($handle === false) {
-            throw new \RuntimeException(\sprintf('Unable to open event store file: %s', $path));
-        }
+        $handle = fopen($path, 'rb') ?: throw new \RuntimeException("Unable to open event store file: {$path}");
 
         try {
-            if (!flock($handle, LOCK_SH)) {
-                throw new \RuntimeException(\sprintf('Unable to lock event store file: %s', $path));
+            flock($handle, LOCK_SH) ?: throw new \RuntimeException("Unable to lock event store file: {$path}");
+
+            $stat = fstat($handle) ?: throw new \RuntimeException('Unable to measure the ledger.');
+            flock($handle, LOCK_UN) ?: throw new \RuntimeException('Unable to release the ledger.');
+
+            $digest = self::fingerprint($handle, $stat['size']);
+            $seen = hash_init('xxh128');
+            $view = self::streams($handle, $only, $stat['size'], $seen);
+            clearstatcache(true, $path);
+            $current = @stat($path);
+            if ((fstat($handle)['size'] ?? -1) < $stat['size']
+                || ($current['ino'] ?? null) !== $stat['ino'] || $current['dev'] !== $stat['dev']
+                || hash_final($seen) !== $digest || self::fingerprint($handle, $stat['size']) !== $digest) {
+                throw new \RuntimeException('Ledger changed during the Dev tools read.');
             }
 
-            return self::streams($handle, $only);
+            return $view;
         } finally {
-            flock($handle, LOCK_UN);
             fclose($handle);
         }
+    }
+
+    /**
+     * Compare the original prefix independently of any later appends. A same-size
+     * rewrite can have the same file timestamp, even after clearing the stat cache.
+     *
+     * @param resource $handle
+     */
+    private static function fingerprint($handle, int $size): string
+    {
+        $hash = hash_init('xxh128');
+        if (!rewind($handle) || hash_update_stream($hash, $handle, $size) !== $size || !rewind($handle)) {
+            throw new \RuntimeException('Incomplete ledger snapshot.');
+        }
+
+        return hash_final($hash);
     }
 
     /**
@@ -61,12 +85,18 @@ final class DevToolsLedger
      *
      * @return array{streams: array<string, list<Event>>, unreadable: int}
      */
-    private static function streams($handle, ?string $only): array
+    private static function streams($handle, ?string $only, int $end, \HashContext $seen): array
     {
         $streams = [];
         $unreadable = 0;
         $codec = class_exists(DeltaCodec::class) ? new DeltaCodec(['session.model_called' => ['messages', 'window']]) : null;
-        while (($line = fgets($handle)) !== false) {
+        while (($remaining = $end - ftell($handle)) > 0) {
+            $line = stream_get_line($handle, $remaining, "\n");
+            if ($line === false) {
+                throw new \RuntimeException('Unable to finish the ledger snapshot.');
+            }
+            // stream_get_line removes the delimiter, except at an unterminated boundary.
+            hash_update($seen, \strlen($line) === $remaining ? $line : $line . "\n");
             if (strspn($line, " \r\n\t") === \strlen($line)) {
                 continue;
             }
@@ -86,6 +116,9 @@ final class DevToolsLedger
     }
 
     /**
+     * The reducer and the projector ignore model input. Preserve the event itself for counts, order,
+     * dates and adjacency. Only the file view drops the body. No stored or injected event is changed.
+     *
      * Verify the complete row before dropping model input. The codec forgets its bases after a
      * corrupt event, so each dependent delta is unreadable until a fresh literal arrives. Never
      * retry a rejected envelope as legacy JSON, even if both reserved fields look empty.
@@ -94,7 +127,7 @@ final class DevToolsLedger
     {
         try {
             $row = self::logicalRow($line, $codec);
-            if ($row === null || !isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
+            if (!isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
                 || !\is_string($row['stream_id']) || !\is_string($row['type'])
                 || !\is_array($row['payload']) || !\is_int($row['seq'])
                 || (isset($row['recorded_at']) && !\is_string($row['recorded_at']))
@@ -102,7 +135,7 @@ final class DevToolsLedger
                 return null;
             }
 
-            return self::forView($row);
+            return Event::fromArray($row['type'] === 'session.model_called' ? ['payload' => []] + $row : $row);
         } catch (\Throwable) {
             return null;
         }
@@ -119,25 +152,7 @@ final class DevToolsLedger
             return $codec->decode($line);
         }
         $row = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-        if (!\is_array($row) || \array_key_exists('v', $row) || \array_key_exists('codec', $row)) {
-            return null;
-        }
 
-        return $row;
-    }
-
-    /**
-     * The reducer and the projector ignore model input. Preserve the event itself for counts, order,
-     * dates and adjacency. Only the file view drops the body. No stored or injected event is changed.
-     *
-     * @param array{stream_id: string, type: string, payload: array<string, mixed>, seq: int, recorded_at?: ?string} $row
-     */
-    private static function forView(array $row): Event
-    {
-        if ($row['type'] === 'session.model_called') {
-            $row['payload'] = [];
-        }
-
-        return Event::fromArray($row);
+        return \is_array($row) && !\array_key_exists('v', $row) && !\array_key_exists('codec', $row) ? $row : null;
     }
 }
