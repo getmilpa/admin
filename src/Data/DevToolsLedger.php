@@ -20,7 +20,7 @@ use Milpa\EventStore\Event;
 /**
  * Read the file behind the Dev tools views without changing the agent's replay contract.
  *
- * One shared lock covers a single pass. Blank lines carry no fact, malformed lines count once, and
+ * The lock covers the size check. Blank lines carry no fact, malformed lines count once, and
  * valid events keep their original order at equal sequence numbers. A missing file is an empty ledger.
  * The registered stores have their own replay rules and never enter this reader.
  *
@@ -39,16 +39,45 @@ final class DevToolsLedger
         if (!is_file($path)) {
             return ['streams' => [], 'unreadable' => 0];
         }
-        $handle = fopen($path, 'r') ?: throw new \RuntimeException("Unable to open event store file: {$path}");
+        $handle = fopen($path, 'rb') ?: throw new \RuntimeException("Unable to open event store file: {$path}");
 
         try {
             flock($handle, LOCK_SH) ?: throw new \RuntimeException("Unable to lock event store file: {$path}");
 
-            return self::streams($handle, $only);
+            $stat = fstat($handle) ?: throw new \RuntimeException('Unable to measure the ledger.');
+            flock($handle, LOCK_UN) ?: throw new \RuntimeException('Unable to release the ledger.');
+
+            $digest = self::fingerprint($handle, $stat['size']);
+            $seen = hash_init('xxh128');
+            $view = self::streams($handle, $only, $stat['size'], $seen);
+            clearstatcache(true, $path);
+            $current = @stat($path);
+            if ((fstat($handle)['size'] ?? -1) < $stat['size']
+                || ($current['ino'] ?? null) !== $stat['ino'] || $current['dev'] !== $stat['dev']
+                || hash_final($seen) !== $digest || self::fingerprint($handle, $stat['size']) !== $digest) {
+                throw new \RuntimeException('Ledger changed during the Dev tools read.');
+            }
+
+            return $view;
         } finally {
-            flock($handle, LOCK_UN);
             fclose($handle);
         }
+    }
+
+    /**
+     * Compare the original prefix independently of any later appends. A same-size
+     * rewrite can have the same file timestamp, even after clearing the stat cache.
+     *
+     * @param resource $handle
+     */
+    private static function fingerprint($handle, int $size): string
+    {
+        $hash = hash_init('xxh128');
+        if (!rewind($handle) || hash_update_stream($hash, $handle, $size) !== $size || !rewind($handle)) {
+            throw new \RuntimeException('Incomplete ledger snapshot.');
+        }
+
+        return hash_final($hash);
     }
 
     /**
@@ -56,12 +85,18 @@ final class DevToolsLedger
      *
      * @return array{streams: array<string, list<Event>>, unreadable: int}
      */
-    private static function streams($handle, ?string $only): array
+    private static function streams($handle, ?string $only, int $end, \HashContext $seen): array
     {
         $streams = [];
         $unreadable = 0;
         $codec = class_exists(DeltaCodec::class) ? new DeltaCodec(['session.model_called' => ['messages', 'window']]) : null;
-        while (($line = fgets($handle)) !== false) {
+        while (($remaining = $end - ftell($handle)) > 0) {
+            $line = stream_get_line($handle, $remaining, "\n");
+            if ($line === false) {
+                throw new \RuntimeException('Unable to finish the ledger snapshot.');
+            }
+            // stream_get_line removes the delimiter, except at an unterminated boundary.
+            hash_update($seen, \strlen($line) === $remaining ? $line : $line . "\n");
             if (strspn($line, " \r\n\t") === \strlen($line)) {
                 continue;
             }
