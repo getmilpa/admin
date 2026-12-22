@@ -298,6 +298,11 @@ final class AdminPage
         .milpa-admin .admin-capabilities__kind{display:inline;margin-inline-start:var(--space-2)}
         .milpa-admin .admin-capabilities__act{text-align:start}
         }
+        .milpa-admin .admin-operations{display:grid;gap:var(--space-3);min-width:0}
+        .milpa-admin .admin-operations__hint{margin:0;color:var(--text-muted);font-size:var(--text-sm)}
+        .milpa-admin .admin-operations__plugin{min-width:0}
+        .milpa-admin .admin-operations__plugin > summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2);font-weight:var(--weight-medium)}
+        .milpa-admin .admin-operations__inputs{margin:0;padding-inline-start:1.1rem;overflow-wrap:anywhere}
         .milpa-admin .admin-panel__header{padding-block:var(--space-4);border-bottom:var(--border-width) var(--border-style) var(--border-subtle)}
         .milpa-admin .admin-panel__title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
         .milpa-admin .admin-panel__body{display:grid;gap:var(--space-4);padding:var(--space-5)}
