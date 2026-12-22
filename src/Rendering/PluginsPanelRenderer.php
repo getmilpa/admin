@@ -49,6 +49,7 @@ final readonly class PluginsPanelRenderer
                 array_map($this->plugin(...), $plugins),
                 $this->catalog->tr('plugins.heading'),
             ),
+            (new PluginOperationsRenderer($this->catalog))->render($plugins),
             '<h3 class="mui-h3">' . Html::escape($this->catalog->tr('plugins.capabilities')) . '</h3>',
             $this->capabilities($data['capabilities'] ?? null, ($data['installable'] ?? null) === true),
         ]));
