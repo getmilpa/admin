@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.40.0](https://github.com/getmilpa/admin/compare/v0.39.2...v0.40.0) (2026-12-22)
+
+
+### Features
+
+* **admin:** show a read-only catalogue of booted plugin operations ([df39d49](https://github.com/getmilpa/admin/commit/df39d4951a786bc977bd194b086d3d31e6f53f1d))
+
 ## [0.39.2](https://github.com/getmilpa/admin/compare/v0.39.1...v0.39.2) (2026-12-20)
 
 
