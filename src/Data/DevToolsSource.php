@@ -219,15 +219,14 @@ final class DevToolsSource
             $session = (new \Milpa\Agent\SessionReducer())->reduce($sessionId, $stream);
             $projector = new \Milpa\Agent\SessionProjector();
 
-            $rows = [];
-            foreach ($stream as $event) {
-                $row = DevToolsTimeline::row($projector, $event);
-                if ($row !== null) {
-                    $rows[] = $row;
-                }
-            }
+            $events = array_map(static fn (Event $event): ?array => DevToolsTimeline::row($projector, $event), $stream);
 
-            return [...$out, 'found' => true, 'row' => $this->row($session, $stream), 'events' => $rows];
+            return [
+                ...$out,
+                'found' => true,
+                'row' => $this->row($session, $stream),
+                'events' => array_values(array_filter($events)),
+            ];
         }, static fn (string $error): array => [...$out, 'error' => $error]);
     }
 
@@ -409,9 +408,8 @@ final class DevToolsSource
      */
     private function row(\Milpa\Agent\Session $session, array $stream): array
     {
-        $in = 0;
-        $out = 0;
-        $reported = false;
+        $in = null;
+        $out = null;
         $debt = 0;
         $interrupted = false;
         $closure = null;
@@ -424,7 +422,6 @@ final class DevToolsSource
                 if (\is_int($prompt) || \is_int($completion)) {
                     $in += \is_int($prompt) ? $prompt : 0;
                     $out += \is_int($completion) ? $completion : 0;
-                    $reported = true;
                 }
             } elseif ($event->type === self::DEBT_EVENT) {
                 ++$debt;
@@ -432,8 +429,10 @@ final class DevToolsSource
                 $because = strtolower(DevToolsTimeline::field($event->payload, 'because'));
                 $interrupted = $previous === 'session.answer_window_closed' || str_contains($because, 'interrup');
             } elseif ($event->type === self::CLOSURE_EVENT) {
-                $reasons = \is_array($event->payload['reasons'] ?? null) ? $event->payload['reasons'] : [];
-                $closure = ['verified' => ($event->payload['verified'] ?? false) === true, 'reasons' => \count($reasons)];
+                $closure = [
+                    'verified' => ($event->payload['verified'] ?? false) === true,
+                    'reasons' => \is_array($event->payload['reasons'] ?? null) ? \count($event->payload['reasons']) : 0,
+                ];
             }
             $previous = $event->type;
         }
@@ -450,8 +449,7 @@ final class DevToolsSource
             default => ['reason' => 'sequence_paused', 'question' => $session->pausedSequence->sequenceId ?? ''],
         };
 
-        $first = $stream[0] ?? null;
-        $last = $stream === [] ? null : $stream[\count($stream) - 1];
+        $last = $stream[\count($stream) - 1] ?? null;
 
         return [
             'id' => $session->id,
@@ -459,13 +457,13 @@ final class DevToolsSource
             'mode' => $session->mode->value,
             'state' => $state,
             'endedBecause' => $session->endedBecause,
-            'tokensIn' => $reported ? $in : null,
-            'tokensOut' => $reported ? $out : null,
+            'tokensIn' => $in,
+            'tokensOut' => $out,
             'pending' => $pending,
             'events' => \count($stream),
             'debt' => $debt,
             'closure' => $closure,
-            'startedAt' => DevToolsTimeline::when($first),
+            'startedAt' => DevToolsTimeline::when($stream[0] ?? null),
             'lastAt' => DevToolsTimeline::when($last),
             'lastSeq' => $last->seq ?? 0,
         ];
@@ -482,10 +480,7 @@ final class DevToolsSource
      */
     private function debt(array $streams): array
     {
-        $kinds = [];
-        foreach (self::DEBT_KINDS as $kind) {
-            $kinds[$kind] = ['kind' => $kind, 'count' => 0, 'sessions' => []];
-        }
+        $kinds = array_column(self::emptyKinds(), null, 'kind');
         $total = 0;
         foreach ($streams as $stream => $events) {
             $sessionId = self::sessionId($stream);
@@ -627,13 +622,7 @@ final class DevToolsSource
      */
     private static function started(array $events): bool
     {
-        foreach ($events as $event) {
-            if ($event->type === 'session.started') {
-                return true;
-            }
-        }
-
-        return false;
+        return \in_array('session.started', array_column($events, 'type'), true);
     }
 
     /** The session id a stream id names — the id itself when it carries no session prefix. */

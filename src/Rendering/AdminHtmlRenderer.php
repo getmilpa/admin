@@ -1087,7 +1087,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $todo = self::detail($item['todo'] ?? null);
         $detail = self::detail($item['detail'] ?? null);
 
-        return '<tr><td>' . $this->time($item['when'] ?? null) . '</td>'
+        return '<tr><td>' . DevToolsTable::time($this->catalog, $item['when'] ?? null) . '</td>'
             . '<td>' . $this->sessionLink((string) ($item['session'] ?? '')) . '</td>'
             . '<td><code>' . Html::escape((string) ($item['kind'] ?? '')) . '</code></td>'
             . '<td><code>' . Html::escape((string) ($item['reference'] ?? '')) . '</code>'
@@ -1214,22 +1214,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $unreadable = $data['unreadable'] ?? 0;
         $out[] = '<p class="admin-devtools__hint">' . Html::escape($this->catalog->tr('devtools.timeline.hint', $this->source($data))
             . (\is_int($unreadable) && $unreadable > 0 ? ' · ' . $this->catalog->tr('devtools.ledger.unreadable', (string) $unreadable) : '')) . '</p>';
-        $events = PanelHtml::rows($data['events'] ?? null);
-        if ($events === []) {
-            $out[] = PanelHtml::notice($this->catalog->tr('devtools.timeline.empty'));
-
-            return implode("\n", $out);
-        }
-
-        $cells = [];
-        foreach ($events as $event) {
-            $cells[] = '<tr>'
-                . '<td>' . $this->time($event['when'] ?? null) . '</td>'
-                . '<td>' . $this->eventLabel((string) ($event['kind'] ?? '')) . $this->flags($event['flags'] ?? null) . '</td>'
-                . '<td>' . Html::escape((string) ($event['detail'] ?? '')) . '</td>'
-                . '</tr>';
-        }
-        $out[] = PanelHtml::table($this->catalog, ['col.time', 'col.event', 'col.detail'], $cells);
+        $out[] = (new DevToolsTable($this->catalog))->timeline($data);
 
         return implode("\n", $out);
     }
@@ -1251,8 +1236,8 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             . $fact($this->catalog->tr('devtools.tokens.out'), Html::escape($tokens($session['tokensOut'] ?? null)))
             . $fact($this->catalog->tr('devtools.debt'), (string) (int) ($session['debt'] ?? 0))
             . $fact($this->catalog->tr('devtools.events'), (string) (int) ($session['events'] ?? 0))
-            . $fact($this->catalog->tr('devtools.started'), $this->time($session['startedAt'] ?? null))
-            . $fact($this->catalog->tr('devtools.last'), $this->time($session['lastAt'] ?? null));
+            . $fact($this->catalog->tr('devtools.started'), DevToolsTable::time($this->catalog, $session['startedAt'] ?? null))
+            . $fact($this->catalog->tr('devtools.last'), DevToolsTable::time($this->catalog, $session['lastAt'] ?? null));
         if (\is_string($session['endedBecause'] ?? null)) {
             $facts .= $fact($this->catalog->tr('devtools.ended_because'), Html::escape($session['endedBecause']));
         }
@@ -1283,32 +1268,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         return '<span class="' . $class . '" data-state="' . Html::escape($state) . '">' . Html::escape($label) . '</span>';
     }
 
-    /** A timeline event's label — the catalog's when it knows the kind, the kind itself otherwise. */
-    private function eventLabel(string $kind): string
-    {
-        $key = 'devtools.event.' . $kind;
-
-        return Html::escape($this->catalog->has($key) ? $this->catalog->tr($key) : $kind);
-    }
-
-    /** The flags of a timeline event as badges: `failed` and `unverified` red, `mutating` amber, `verified` green, anything else plain. */
-    private function flags(mixed $flags): string
-    {
-        $html = '';
-        foreach (\is_array($flags) ? array_filter($flags, 'is_string') : [] as $flag) {
-            $class = match ($flag) {
-                'failed', 'unverified' => ' mui-badge--danger',
-                'mutating' => ' mui-badge--warning',
-                'verified' => ' mui-badge--success',
-                default => '',
-            };
-            $key = 'devtools.flag.' . $flag;
-            $html .= ' <span class="mui-badge' . $class . '">' . Html::escape($this->catalog->has($key) ? $this->catalog->tr($key) : $flag) . '</span>';
-        }
-
-        return $html;
-    }
-
     /**
      * «in / out» from the provider's own numbers, or «not reported» when no call carried usage.
      *
@@ -1323,16 +1282,6 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         }
 
         return number_format($in) . ' / ' . number_format($out);
-    }
-
-    /** An instant as `<time>`, or the none glyph for a record that predates the field. */
-    private function time(mixed $when): string
-    {
-        if (!\is_string($when) || $when === '') {
-            return Html::escape($this->catalog->tr('none'));
-        }
-
-        return '<time datetime="' . Html::escape($when) . '">' . Html::escape($when) . '</time>';
     }
 
     /** The URL of one session's timeline inside the Dev tools section, carrying the request's `?lang=` when it had one. */

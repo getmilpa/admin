@@ -88,6 +88,28 @@ final class DevToolsLedgerTest extends TestCase
         }
     }
 
+    public function testLegacyRowsKeepFileOrderAtTiesAndCountDamageBeforeFiltering(): void
+    {
+        $lines = [
+            new Event('A', 'after', ['n' => 3], 3, null),
+            new Event('B', 'other', [], 1, null),
+            new Event('A', 'session.model_called', ['private' => 'input'], 1, null),
+            new Event('A', 'turn', ['n' => 1], 1, null),
+        ];
+        $raw = array_map(static fn (Event $event): string => json_encode($event->toArray(), \JSON_THROW_ON_ERROR), $lines);
+        $bytes = implode("\r\n \t\nnull\n", $raw) . "\n{\"stream_id\":\"B\"}\n{";
+        file_put_contents($this->path, $bytes);
+
+        foreach ([null, 'A'] as $only) {
+            $view = DevToolsLedger::read($this->path, $only);
+            self::assertSame(5, $view['unreadable']);
+            self::assertSame($only === null ? ['A', 'B'] : ['A'], array_keys($view['streams']));
+            self::assertSame(['session.model_called', 'turn', 'after'], array_column($view['streams']['A'], 'type'));
+            self::assertSame([[], ['n' => 1], ['n' => 3]], array_column($view['streams']['A'], 'payload'));
+        }
+        self::assertSame($bytes, file_get_contents($this->path));
+    }
+
     public function testAnOrdinaryEventKeepsItsRestoredPayloadAndEqualSequenceOrder(): void
     {
         $store = new FileEventStore($this->path, deltaLists: ['note' => ['lines']], writeV2: true);

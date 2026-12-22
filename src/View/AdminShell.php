@@ -245,11 +245,7 @@ final class AdminShell
             : $this->renderSection($book, $active, $context, $query, $assets);
         $headerHtml = $this->renderHeader($book, $active, $catalogue->declaredBy($active->id), $context, $assets);
 
-        $shell = new ShellRender(
-            markup: $this->composition($active),
-            items: $this->navItems($catalogue),
-        );
-        $this->events?->dispatch(self::BEFORE_RENDER, [self::SUBJECT_SHELL => $shell]);
+        $shell = $this->begin($catalogue, $active);
 
         $defaults = [
             SidebarComponent::NAME => ['items' => $shell->items, ...$this->versions()],
@@ -264,6 +260,18 @@ final class AdminShell
         $this->events?->dispatch(self::AFTER_RENDER, [self::SUBJECT_SHELL => $shell]);
 
         return new ShellOutput($shell->html, $assets, $this->seeds($active, $context));
+    }
+
+    /** Offer the shell to subscribers after rendering the section and before binding its HTML. */
+    private function begin(SectionCatalogue $catalogue, AdminSection $active): ShellRender
+    {
+        $shell = new ShellRender(
+            markup: $this->composition($active),
+            items: $this->navItems($catalogue),
+        );
+        $this->events?->dispatch(self::BEFORE_RENDER, [self::SUBJECT_SHELL => $shell]);
+
+        return $shell;
     }
 
     /**

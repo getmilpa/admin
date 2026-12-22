@@ -39,15 +39,10 @@ final class DevToolsLedger
         if (!is_file($path)) {
             return ['streams' => [], 'unreadable' => 0];
         }
-        $handle = fopen($path, 'r');
-        if ($handle === false) {
-            throw new \RuntimeException(\sprintf('Unable to open event store file: %s', $path));
-        }
+        $handle = fopen($path, 'r') ?: throw new \RuntimeException("Unable to open event store file: {$path}");
 
         try {
-            if (!flock($handle, LOCK_SH)) {
-                throw new \RuntimeException(\sprintf('Unable to lock event store file: %s', $path));
-            }
+            flock($handle, LOCK_SH) ?: throw new \RuntimeException("Unable to lock event store file: {$path}");
 
             return self::streams($handle, $only);
         } finally {
@@ -86,6 +81,9 @@ final class DevToolsLedger
     }
 
     /**
+     * The reducer and the projector ignore model input. Preserve the event itself for counts, order,
+     * dates and adjacency. Only the file view drops the body. No stored or injected event is changed.
+     *
      * Verify the complete row before dropping model input. The codec forgets its bases after a
      * corrupt event, so each dependent delta is unreadable until a fresh literal arrives. Never
      * retry a rejected envelope as legacy JSON, even if both reserved fields look empty.
@@ -94,7 +92,7 @@ final class DevToolsLedger
     {
         try {
             $row = self::logicalRow($line, $codec);
-            if ($row === null || !isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
+            if (!isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
                 || !\is_string($row['stream_id']) || !\is_string($row['type'])
                 || !\is_array($row['payload']) || !\is_int($row['seq'])
                 || (isset($row['recorded_at']) && !\is_string($row['recorded_at']))
@@ -102,7 +100,7 @@ final class DevToolsLedger
                 return null;
             }
 
-            return self::forView($row);
+            return Event::fromArray($row['type'] === 'session.model_called' ? ['payload' => []] + $row : $row);
         } catch (\Throwable) {
             return null;
         }
@@ -119,25 +117,7 @@ final class DevToolsLedger
             return $codec->decode($line);
         }
         $row = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
-        if (!\is_array($row) || \array_key_exists('v', $row) || \array_key_exists('codec', $row)) {
-            return null;
-        }
 
-        return $row;
-    }
-
-    /**
-     * The reducer and the projector ignore model input. Preserve the event itself for counts, order,
-     * dates and adjacency. Only the file view drops the body. No stored or injected event is changed.
-     *
-     * @param array{stream_id: string, type: string, payload: array<string, mixed>, seq: int, recorded_at?: ?string} $row
-     */
-    private static function forView(array $row): Event
-    {
-        if ($row['type'] === 'session.model_called') {
-            $row['payload'] = [];
-        }
-
-        return Event::fromArray($row);
+        return \is_array($row) && !\array_key_exists('v', $row) && !\array_key_exists('codec', $row) ? $row : null;
     }
 }
