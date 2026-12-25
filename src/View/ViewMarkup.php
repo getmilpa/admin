@@ -86,7 +86,7 @@ final readonly class ViewMarkup
     private static function componentName(\DOMElement $node): string
     {
         if ($node->prefix === 'milpa') {
-            return $node->localName;
+            return $node->localName ?? $node->tagName;
         }
         if (str_starts_with($node->tagName, 'milpa-')) {
             return substr($node->tagName, \strlen('milpa-'));

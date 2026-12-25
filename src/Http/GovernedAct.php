@@ -71,11 +71,13 @@ final class GovernedAct
             )),
         );
 
-        try {
-            /** @var ResponseInterface $answer */
-            $answer = $projector->handle($routed);
+        $handle = [$projector, 'handle'];
+        if (!\is_callable($handle)) {
+            throw new \InvalidArgumentException('The operation projector must expose a callable handle method.');
+        }
 
-            return $answer;
+        try {
+            return $handle($routed);
         } catch (UnguardedOperationException) {
             $response = $responses->createResponse(501)->withHeader('Content-Type', 'application/json');
             $response->getBody()->write((string) json_encode(
