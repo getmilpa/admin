@@ -148,4 +148,16 @@ final class SettingsSourceTest extends TestCase
         self::assertSame(['array (not a list)'], $map['unresolved']);
         self::assertTrue($map['malformed']);
     }
+
+    public function testASparseMiddlewareArrayIsRejectedBeforeFormattingTheEffectiveStack(): void
+    {
+        $malformed = new AdminSettings(middleware: [1 => AllowAllMiddleware::class]);
+        $snapshot = (new SettingsSource($malformed))->snapshot();
+        self::assertTrue($snapshot['malformed']);
+        self::assertSame(AdminSettings::GATE_FALLBACK, $snapshot['gate']);
+        self::assertSame('LoopbackOnlyMiddleware', $snapshot['rows'][2]['value']);
+
+        $ordered = new AdminSettings(middleware: [AllowAllMiddleware::class, LoopbackOnlyMiddleware::class]);
+        self::assertSame('AllowAllMiddleware, LoopbackOnlyMiddleware', (new SettingsSource($ordered))->snapshot()['rows'][2]['value']);
+    }
 }

@@ -149,4 +149,24 @@ final class AGovernedActIsOneShapeTest extends TestCase
         $this->expectException(\RuntimeException::class);
         GovernedAct::run($projector, 'framework:apply', new ServerRequest('POST', '/x'), new Psr17Factory(), 'no judge');
     }
+
+    public function testAnInvalidProjectorIsDistinctFromAMissingPolicy(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('callable handle');
+        GovernedAct::run(new \stdClass(), 'framework:apply', new ServerRequest('POST', '/x'), new Psr17Factory(), 'no judge');
+    }
+
+    public function testACallableProjectorMustStillReturnAResponse(): void
+    {
+        $projector = new class () {
+            public function handle(ServerRequestInterface $request): string
+            {
+                return 'invalid';
+            }
+        };
+
+        $this->expectException(\TypeError::class);
+        GovernedAct::run($projector, 'framework:apply', new ServerRequest('POST', '/x'), new Psr17Factory(), 'no judge');
+    }
 }

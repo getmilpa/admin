@@ -181,4 +181,24 @@ final class DevToolsLedgerTest extends TestCase
         self::assertSame(0, $view['unreadable']);
         self::assertSame([$original, $changed, ['seen' => true]], array_column($view['streams']['a'], 'payload'));
     }
+
+    public function testPayloadKeysAreCheckedBeforeDroppingModelInputAndNestedListsSurvive(): void
+    {
+        $events = [
+            ['type' => 'note', 'payload' => ['nested' => ['one', 'two']], 'seq' => 1],
+            ['type' => 'session.model_called', 'payload' => ['messages' => ['private']], 'seq' => 2],
+            ['type' => 'session.model_called', 'payload' => ['unnamed'], 'seq' => 3],
+            ['type' => 'note', 'payload' => ['ok' => true, 4 => 'unnamed'], 'seq' => 4],
+            ['type' => 'note', 'payload' => [], 'seq' => 5, 'recorded_at' => null],
+        ];
+        foreach ($events as $event) {
+            file_put_contents($this->path, json_encode(['stream_id' => 'one'] + $event, JSON_THROW_ON_ERROR) . "\n", FILE_APPEND);
+        }
+
+        $result = DevToolsLedger::read($this->path);
+        self::assertSame(2, $result['unreadable']);
+        self::assertSame([1, 2, 5], array_column($result['streams']['one'], 'seq'));
+        self::assertSame([['nested' => ['one', 'two']], [], []], array_column($result['streams']['one'], 'payload'));
+        self::assertSame([null, null, null], array_column($result['streams']['one'], 'recordedAt'));
+    }
 }

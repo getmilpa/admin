@@ -63,4 +63,11 @@ final class ViewMarkupTest extends TestCase
             self::assertStringContainsString('carries no component', $refused->getMessage());
         }
     }
+
+    public function testOnlyTheMilpaPrefixYieldsALocalComponentName(): void
+    {
+        $roots = ViewMarkup::roots('<milpa:panel/><other:panel xmlns:other="urn:other"/><milpa-footer/>');
+
+        self::assertSame(['panel', 'other:panel', 'footer'], array_column($roots, 'name'));
+    }
 }

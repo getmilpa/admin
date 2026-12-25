@@ -55,7 +55,7 @@ final class SettingsSource
         $values = [
             'route' => $settings->route,
             'locale' => $settings->locale,
-            'middleware' => self::middleware($malformed ? $settings->effectiveMiddleware() : $settings->middleware),
+            'middleware' => self::middleware($malformed ? $settings->effectiveMiddleware() : array_values($settings->middleware)),
             'secret' => $settings->secretSource(),
             'title' => $settings->title,
         ];

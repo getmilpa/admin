@@ -135,7 +135,19 @@ final class DevToolsLedger
                 return null;
             }
 
-            return Event::fromArray($row['type'] === 'session.model_called' ? ['payload' => []] + $row : $row);
+            foreach ($row['payload'] as $key => $_) {
+                if (!\is_string($key)) {
+                    return null;
+                }
+            }
+
+            return Event::fromArray([
+                'stream_id' => $row['stream_id'],
+                'type' => $row['type'],
+                'payload' => $row['type'] === 'session.model_called' ? [] : $row['payload'],
+                'seq' => $row['seq'],
+                'recorded_at' => $row['recorded_at'] ?? null,
+            ]);
         } catch (\Throwable) {
             return null;
         }
