@@ -75,6 +75,69 @@ final class ThePanelPrintsARunnableCommandTest extends TestCase
     }
 
     /**
+     * AND A COMMAND IN THE MIDDLE OF A SENTENCE IS ONE TOO. The guard above reads a `coa` that opens a string, so «Run
+     * coa capabilities:refresh to see…» passed it in both locales, right above the same command written well.
+     */
+    public function testNoSentenceOffersABareCoaEither(): void
+    {
+        $bare = [];
+        foreach (self::code() as $where => $line) {
+            if (preg_match('~(?<!bin/)\bcoa [a-z]+[:.][a-z]~', $line) === 1) {
+                $bare[] = $where . '  ' . $line;
+            }
+        }
+
+        self::assertSame([], $bare, implode("\n", $bare));
+    }
+
+    /**
+     * A COMMAND THAT ASKS FOR A SIGNATURE IS PRINTED WITH `--sign`. `capabilities:refresh` and `foundation:found` were
+     * not, and the one thing the House section told a new house to run answered «this call is not signed».
+     *
+     * Every operation this panel offers today changes the house, so the rule has no list to keep: the first read it
+     * offers is added here by name.
+     */
+    public function testEveryOperationThePanelOffersIsPrintedSigned(): void
+    {
+        $reads = [];
+        $offered = [];
+        $unsigned = [];
+        foreach (self::code() as $where => $line) {
+            // The command as it is written, or as it is joined to the way this house is reached; up to where it ends.
+            preg_match_all('~(?:bin/coa |HouseCli::cli\(\) \. \')([a-z]+(?:[:.][a-z-]+)+)([^`\']*)~', $line, $found, \PREG_SET_ORDER);
+            foreach ($found as [, $operation, $rest]) {
+                $offered[] = $operation;
+                if (!\in_array($operation, $reads, true) && preg_match('/ --sign\b/', $rest) !== 1) {
+                    $unsigned[] = $where . '  ' . $operation;
+                }
+            }
+        }
+
+        self::assertSame([], $unsigned, implode("\n", $unsigned));
+        // The control: the scan saw what the panel offers, so an empty list above is not a scan that read nothing.
+        self::assertEqualsCanonicalizing(
+            ['capabilities:enable', 'capabilities:refresh', 'foundation:found', 'framework:apply', 'identity:invite'],
+            array_values(array_unique($offered)),
+        );
+    }
+
+    /** @return array<string, string> every line of `src/` that is not a comment, by `file:line` */
+    private static function code(): array
+    {
+        $code = [];
+        foreach (self::phpFiles(\dirname(__DIR__) . '/src') as $file) {
+            foreach (explode("\n", (string) file_get_contents($file)) as $n => $line) {
+                $trimmed = trim($line);
+                if ($trimmed !== '' && preg_match('~^(?:\*|//|/\*)~', $trimmed) !== 1) {
+                    $code[basename($file) . ':' . ($n + 1)] = $trimmed;
+                }
+            }
+        }
+
+        return $code;
+    }
+
+    /**
      * @return list<string>
      */
     private static function phpFiles(string $root): array

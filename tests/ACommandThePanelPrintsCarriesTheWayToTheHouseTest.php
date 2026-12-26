@@ -61,7 +61,7 @@ final class ACommandThePanelPrintsCarriesTheWayToTheHouseTest extends TestCase
 
         foreach (Catalog::locales() as $locale) {
             $catalog = new Catalog($locale);
-            foreach (['house.next.found.command', 'identity.registration', 'capabilities.command_form'] as $key) {
+            foreach (['house.next.found.command', 'house.next.refresh', 'house.next.agent', 'identity.registration', 'capabilities.command_form'] as $key) {
                 self::assertSame($catalog->tr($key), HouseCli::reached($catalog->tr($key)), $locale . ' · ' . $key);
             }
         }
@@ -153,7 +153,7 @@ final class ACommandThePanelPrintsCarriesTheWayToTheHouseTest extends TestCase
         preg_match_all('/^\s*\'([a-z_.]+)\' => .*php bin\/coa /m', $catalog, $found);
         $keys = array_values(array_unique($found[1]));
         sort($keys);
-        self::assertSame(['capabilities.command_form', 'house.next.found.command', 'identity.registration'], $keys, 'the catalog values that carry a command to type');
+        self::assertSame(['capabilities.command_form', 'house.next.agent', 'house.next.found.command', 'house.next.refresh', 'identity.registration'], $keys, 'the catalog values that carry a command to type');
 
         $offenders = [];
         foreach (self::phpFiles($src) as $file) {

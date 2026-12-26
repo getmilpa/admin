@@ -428,11 +428,11 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             return [$this->catalog->tr('house.next.found'), HouseCli::reached($this->catalog->tr('house.next.found.command'))];
         }
         if (str_contains($source, 'offline floor')) {
-            return [$this->catalog->tr('house.next.refresh'), HouseCli::cli() . 'capabilities:refresh'];
+            return [HouseCli::reached($this->catalog->tr('house.next.refresh')), HouseCli::cli() . 'capabilities:refresh --sign'];
         }
         $ids = array_map(static fn (array $row): string => \is_string($row['id'] ?? null) ? $row['id'] : '', $installed);
         if (!\in_array('agent', $ids, true)) {
-            return [$this->catalog->tr('house.next.agent'), HouseCli::cli() . 'capabilities:enable milpa/agent --sign'];
+            return [HouseCli::reached($this->catalog->tr('house.next.agent')), HouseCli::cli() . 'capabilities:enable milpa/agent --sign'];
         }
 
         // AND NOTHING TO RUN. The equipped case carries no command on purpose: a screen that always
