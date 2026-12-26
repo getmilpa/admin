@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.40.2](https://github.com/getmilpa/admin/compare/v0.40.1...v0.40.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **house:** print runnable --sign commands across panel hints ([#157](https://github.com/getmilpa/admin/issues/157)) ([64a96d2](https://github.com/getmilpa/admin/commit/64a96d28b0b020cf80d9dff4c746e96f09550474))
+
 ## [0.40.1](https://github.com/getmilpa/admin/compare/v0.40.0...v0.40.1) (2026-12-22)
 
 
