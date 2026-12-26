@@ -90,16 +90,25 @@ final class ThePanelAsksTheHouseHowItIsReachedTest extends TestCase
         $method = new \ReflectionMethod($renderer, 'houseNextMove');
 
         self::assertSame(
-            'docker exec -it milpa-desktop-backend php bin/coa foundation:found --domain="…" --objective="…" --boundaries="…"',
+            'docker exec -it milpa-desktop-backend php bin/coa foundation:found --domain="…" --objective="…" --boundaries="…" --sign',
             $method->invoke($renderer, ['declared' => false], [], '')[1],
         );
         self::assertSame(
-            'docker exec -it milpa-desktop-backend php bin/coa capabilities:refresh',
+            'docker exec -it milpa-desktop-backend php bin/coa capabilities:refresh --sign',
             $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [], 'registry index derived …, offline floor beneath')[1],
         );
         self::assertSame(
             'docker exec -it milpa-desktop-backend php bin/coa capabilities:enable milpa/agent --sign',
             $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [['id' => 'admin']], 'registry index derived …')[1],
+        );
+        // The sentence above each command names it too, and is read by the same person.
+        self::assertStringContainsString(
+            'Run docker exec -it milpa-desktop-backend php bin/coa capabilities:refresh --sign to see',
+            $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [], 'registry index derived …, offline floor beneath')[0],
+        );
+        self::assertStringContainsString(
+            'docker exec -it milpa-desktop-backend php bin/coa capabilities:enable milpa/agent --sign gives',
+            $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [['id' => 'admin']], 'registry index derived …')[0],
         );
         self::assertSame('', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [['id' => 'agent']], 'registry index derived …')[1], 'and a house with nothing to run still has nothing to run');
     }

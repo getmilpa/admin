@@ -192,7 +192,7 @@ final class TheHouseIsTheFirstScreenTest extends TestCase
         $renderer = new AdminHtmlRenderer(self::codec(), new Catalog(), AdminSettings::fromConfig(null));
         $method = new \ReflectionMethod($renderer, 'houseNextMove');
 
-        self::assertSame('php bin/coa capabilities:refresh', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [], 'registry index derived …, offline floor beneath')[1]);
+        self::assertSame('php bin/coa capabilities:refresh --sign', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [], 'registry index derived …, offline floor beneath')[1]);
         self::assertSame('php bin/coa capabilities:enable milpa/agent --sign', $method->invoke($renderer, ['declared' => true, 'domain' => 'x'], [['id' => 'admin']], 'registry index derived …')[1]);
     }
 
