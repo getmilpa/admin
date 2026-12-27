@@ -14,9 +14,8 @@ declare(strict_types=1);
 
 namespace Milpa\Admin\Controllers;
 
+use Milpa\Admin\View\PanelAssets;
 use Milpa\Http\Routing\RouteResult;
-use Milpa\Live\Support\ClientRuntime;
-use Milpa\Live\Support\DesignTokens;
 use Nyholm\Psr7\Response;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -24,10 +23,9 @@ use Psr\Http\Message\ServerRequestInterface;
 /**
  * Serves the panel's static assets from where they already live — no build, no copy into `public/`.
  *
- * Three sources, one door each: the panel's OWN component bundle ships with this package
- * (`assets/milpa/`); the design system — tokens, the fonts stylesheet, its faces, the wordmark and the
- * icon — comes from `milpa/live-web` through {@see DesignTokens::path()}; the client runtime and Alpine
- * come from the same package through {@see ClientRuntime}. Anything else is 404.
+ * {@see PanelAssets} says which file each name is: the panel's own rules, scripts and component bundle ship
+ * with this package; the design system — tokens, the fonts stylesheet, its faces, the wordmark and the icon —
+ * and the client runtime come from `milpa/live-web`. Anything else is 404.
  *
  * 🚨 THE PANEL USED TO CARRY ITS OWN COPY OF THE TOKENS, AND IT HAD DRIFTED. `decisions/0243` ended
  * the copies — three packages held identical ones, all three missing `--space-32`, and the file moved
@@ -45,20 +43,6 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class AssetsController
 {
-    /**
-     * The panel's own stylesheet — its component layers, vendored from `@milpa/design`.
-     *
-     * `tokens.css` is NOT here any more: it was a copy of the system's, and the system serves its own.
-     *
-     * @var array<string, string>
-     */
-    private const PACKAGED = [
-        'bundle.css' => 'bundle.css',
-    ];
-
-    /** @var list<string> */
-    private const RUNTIME = [ClientRuntime::LOCAL, ClientRuntime::REMOTE, ClientRuntime::ALPINE];
-
     /** `GET {route}/assets/{file}` — one asset by name. */
     public function serve(ServerRequestInterface $request): ResponseInterface
     {
@@ -86,29 +70,11 @@ final class AssetsController
     /** The response for one asset name — 404 for anything the panel does not ship. */
     public function file(string $name): ResponseInterface
     {
-        if (isset(self::PACKAGED[$name])) {
-            return $this->read(\dirname(__DIR__, 2) . '/assets/milpa/' . self::PACKAGED[$name], 'text/css; charset=utf-8', true);
-        }
-        // THE DESIGN SYSTEM COMES FROM THE DESIGN SYSTEM. The wordmark arrived first and as a vector:
-        // the panel used to paint its name as escaped TEXT in a span called `wordmark`, which is the
-        // one thing the logo kit forbids — built from type, the grain floats between letters and the
-        // `i` keeps its own dot, so the mark reads with two (greenhouse decisions/0249). The tokens,
-        // the fonts stylesheet and its faces now come the same way (decisions/0309).
-        //
-        // `path()` IS the whitelist and answers `null` for anything this family does not own, so
-        // asking it is both the resolution and the guard — a second list here could only disagree with
-        // it, and the name that fell out of the second list would 404 while the file sat right there.
-        $shipped = DesignTokens::path($name);
-        if ($shipped !== null) {
-            return $this->read($shipped, DesignTokens::contentType($name));
-        }
-        if (\in_array($name, self::RUNTIME, true)) {
-            $path = ClientRuntime::path($name);
+        $path = PanelAssets::path($name);
 
-            return $path === null ? $this->missing() : $this->read($path, ClientRuntime::contentType());
-        }
-
-        return $this->missing();
+        return $path === null
+            ? $this->missing()
+            : $this->read($path, PanelAssets::contentType($name), $name === PanelAssets::BUNDLE);
     }
 
     /**

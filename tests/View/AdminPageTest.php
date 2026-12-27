@@ -18,6 +18,7 @@ use Milpa\Live\Support\DesignTokens;
 use Milpa\Admin\AdminSettings;
 use Milpa\Admin\I18n\Catalog;
 use Milpa\Admin\View\AdminPage;
+use Milpa\Admin\View\PanelAssets;
 use Milpa\Admin\View\LiveSeeds;
 use Milpa\Live\Http\LiveBoot;
 use Milpa\Live\ValueObjects\ClientAssets;
@@ -43,51 +44,63 @@ final class AdminPageTest extends TestCase
         // component on the document, so it carries no runtime at all — see the LiveBoot tests below.
         self::assertStringNotContainsString('milpa-live.js', $html);
         self::assertStringNotContainsString('alpine.min.js', $html);
-        self::assertStringContainsString('ROOT="/panel"', $html, 'the script knows the panel\'s route, so it knows which links are the panel\'s');
+        self::assertStringContainsString(' data-admin-prefs="delegated" data-key="milpa.admin.prefs" data-root="/panel"></script>', $html, 'the script knows the panel\'s route, so it knows which links are the panel\'s');
         self::assertStringContainsString('<title>Casa</title>', $page->render('', ''));
 
         $hostile = (new AdminPage(new AdminSettings(route: '/p"><script>alert(1)</script>'), new Catalog()))->render('');
-        self::assertStringContainsString('ROOT="/p\u0022\u003E\u003Cscript\u003Ealert(1)\u003C/script\u003E"', $hostile, 'the route reaches the script as a JSON string that cannot close the tag');
-        self::assertStringNotContainsString('ROOT="/p"><script>', $hostile);
+        self::assertStringContainsString('data-root="/p&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"', $hostile, 'the route reaches the script as an attribute that cannot close its tag');
+        self::assertStringNotContainsString('<script>alert(1)', $hostile);
     }
 
     public function testCarriesThePreferenceScriptsAndAnswersInAnotherCatalog(): void
     {
-        $page = new AdminPage(AdminSettings::fromConfig(null), new Catalog());
+        $settings = AdminSettings::fromConfig(null);
+        $page = new AdminPage($settings, new Catalog());
 
         $html = $page->render('<div id="shell"></div>');
 
         $body = strpos($html, '<body');
-        $early = strpos($html, '<script data-admin-prefs="early">');
+        $early = strpos($html, '<script src="' . PanelAssets::url($settings, PanelAssets::EARLY) . '" data-admin-prefs="early" data-key="milpa.admin.prefs"></script>');
         $shell = strpos($html, '<div id="shell"></div>');
-        $delegated = strpos($html, '<script data-admin-prefs="delegated">');
+        $delegated = strpos($html, '<script src="' . PanelAssets::url($settings, PanelAssets::PREFS) . '" data-admin-prefs="delegated" data-key="milpa.admin.prefs" data-root="/milpa/admin"></script>');
         self::assertNotFalse($body);
         self::assertNotFalse($early);
         self::assertNotFalse($shell);
         self::assertNotFalse($delegated);
         self::assertTrue($body < $early && $early < $shell, 'the theme script runs before the shell is parsed — no flash');
         self::assertTrue($shell < $delegated, 'the delegated handlers come after the shell');
-        self::assertStringContainsString('localStorage.getItem("milpa.admin.prefs")', $html, 'the early script reads the key');
-        self::assertStringContainsString('var KEY="milpa.admin.prefs"', $html, 'the delegated one reads the same key');
-        self::assertStringContainsString('document.documentElement.setAttribute("data-theme",t)', $html);
-        self::assertStringContainsString('prefers-color-scheme: light', $html, 'system resolves to dark or light — the tokens want one of the two');
-        self::assertStringContainsString('document.addEventListener("change"', $html);
-        self::assertStringContainsString('querySelector(".mui-shell")', $html);
-        self::assertStringContainsString('setAttribute("data-density"', $html);
-        self::assertStringContainsString('searchParams.set("lang",code)', $html);
-        self::assertStringContainsString('ROOT="/milpa/admin"', $html);
-        self::assertStringContainsString('function inPanel(h){return h===ROOT||h.indexOf(ROOT+"/")===0||h.indexOf(ROOT+"?")===0;}', $html, 'a panel link is one whose href starts with the panel\'s route');
-        self::assertStringContainsString('document.querySelector(".mui-shell")||document.body,links=root.querySelectorAll("a[href]")', $html, 'every anchor under the shell root, not only the sidebar\'s');
-        self::assertStringContainsString('querySelector(".mui-sidebar__brand");if(b&&b.getAttribute("href")==="#"){b.setAttribute("href",ROOT);}', $html, 'the brand the sidebar paints as # is pointed at the panel root, so it is a panel link too');
-        self::assertStringNotContainsString('.mui-sidebar a[href', $html, 'no sidebar-only rule');
-        self::assertStringContainsString('localStorage.setItem(KEY', $html);
-        self::assertStringContainsString('catch(e){}', $html, 'storage may be unavailable');
         self::assertStringNotContainsString('checkbox', $html, 'no remembered-filters control: nothing consumes it');
         self::assertStringNotContainsString('x-data', $html);
         self::assertStringContainsString('<html lang="en" data-theme="dark">', $html, 'the server still stamps a theme: the script only overrides it');
 
         self::assertStringContainsString('<html lang="es"', $page->withCatalog(new Catalog('es'))->render(''));
         self::assertStringContainsString('<html lang="en"', $page->render(''), 'the original is untouched');
+    }
+
+    /**
+     * The rules of the preference scripts, asserted on the shipped source: this suite has no browser to run it
+     * in. What varies with the page (the storage key, the panel's route) is read from the tag that loads them.
+     */
+    public function testThePreferenceScriptsKeepTheirRules(): void
+    {
+        $early = (string) file_get_contents((string) PanelAssets::path(PanelAssets::EARLY));
+        $prefs = (string) file_get_contents((string) PanelAssets::path(PanelAssets::PREFS));
+
+        self::assertStringContainsString("localStorage.getItem(document.currentScript.getAttribute('data-key'))", $early);
+        self::assertStringContainsString("document.documentElement.setAttribute('data-theme', theme)", $early);
+        foreach ([$early, $prefs] as $script) {
+            self::assertStringContainsString('prefers-color-scheme: light', $script, 'system resolves to dark or light — the tokens want one of the two');
+            self::assertStringContainsString('storage may be unavailable', $script);
+            self::assertStringNotContainsString('milpa.admin.prefs', $script, 'the page says the key, once');
+        }
+        self::assertStringContainsString("document.currentScript.getAttribute('data-root')", $prefs);
+        self::assertStringContainsString("document.addEventListener('change'", $prefs);
+        self::assertStringContainsString("setAttribute('data-density'", $prefs);
+        self::assertStringContainsString("searchParams.set('lang', code)", $prefs);
+        self::assertStringContainsString("return href === ROOT || href.indexOf(ROOT + '/') === 0 || href.indexOf(ROOT + '?') === 0;", $prefs, 'a panel link is one whose href starts with the panel\'s route');
+        self::assertStringContainsString("(document.querySelector('.mui-shell') || document.body).querySelectorAll('a[href]')", $prefs, 'every anchor under the shell root, not only the sidebar\'s');
+        self::assertStringContainsString("brand.getAttribute('href') === '#') { brand.setAttribute('href', ROOT); }", $prefs, 'the brand the sidebar paints as # is pointed at the panel root, so it is a panel link too');
+        self::assertStringNotContainsString('.mui-sidebar a[href', $prefs, 'no sidebar-only rule');
     }
 
     /**
@@ -98,17 +111,16 @@ final class AdminPageTest extends TestCase
      */
     public function testPaintsTheDocumentAndLaysABaseLayerUnderTheDesignBundle(): void
     {
-        $html = (new AdminPage(AdminSettings::fromConfig(null), new Catalog()))->render('<div id="shell"></div>');
-        $style = strpos($html, '<style>');
-        $styleEnd = strpos($html, '</style>');
+        $settings = AdminSettings::fromConfig(null);
+        $html = (new AdminPage($settings, new Catalog()))->render('<div id="shell"></div>');
+        $style = strpos($html, '<link rel="stylesheet" href="' . PanelAssets::url($settings, PanelAssets::STYLES) . '">');
         $tokens = strpos($html, 'href="/milpa/admin/assets/' . DesignTokens::TOKENS . '"');
         $bundle = strpos($html, 'href="/milpa/admin/assets/bundle.css"');
         self::assertNotFalse($style);
-        self::assertNotFalse($styleEnd);
         self::assertNotFalse($tokens);
         self::assertNotFalse($bundle);
-        self::assertTrue($styleEnd < $tokens && $tokens < $bundle, 'the panel\'s stylesheet comes before the design bundle: its layer is declared first, so the bundle\'s layers win over it');
-        $css = substr($html, $style, $styleEnd - $style);
+        self::assertTrue($style < $tokens && $tokens < $bundle, 'the panel\'s stylesheet comes before the design bundle: its layer is declared first, so the bundle\'s layers win over it');
+        $css = (string) file_get_contents((string) PanelAssets::path(PanelAssets::STYLES));
 
         self::assertStringContainsString('@layer admin.base;', $css, 'the base layer is declared on its own, first');
         self::assertMatchesRegularExpression('~@layer admin\.base;\s*@layer admin\.base\{~', $css, 'and filled right after');
@@ -165,9 +177,9 @@ final class AdminPageTest extends TestCase
 
         $html = $page->render('<div id="shell"></div>', 'Agent', $boot, $assets, $seeds);
 
-        self::assertSame(1, substr_count($html, 'src="/panel/assets/milpa-live.js" defer'), 'one local runtime');
-        self::assertSame(1, substr_count($html, 'src="/panel/assets/milpa-live-remote.js" defer'), 'the remote runtime the panel used to omit');
-        self::assertSame(1, substr_count($html, 'src="/panel/assets/alpine.min.js" defer'), 'one Alpine — it cannot be guarded, only emitted once');
+        self::assertSame(1, substr_count($html, 'src="/panel/assets/milpa-live.js?v='), 'one local runtime');
+        self::assertSame(1, substr_count($html, 'src="/panel/assets/milpa-live-remote.js?v='), 'the remote runtime the panel used to omit');
+        self::assertSame(1, substr_count($html, 'src="/panel/assets/alpine.min.js?v='), 'one Alpine — it cannot be guarded, only emitted once');
         self::assertSame(1, substr_count($html, '/desktop/assets/c/conversation.js'), 'a module declared twice is emitted once');
         self::assertStringContainsString('<link rel="stylesheet" href="/desktop/assets/c/conversation.css">', $html);
         self::assertStringContainsString('<script id="milpa-live-boot" type="application/json">{"endpoint":"/panel/live","sessionId":"live-abc","csrfToken":"tok-1"}</script>', $html);

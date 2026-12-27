@@ -362,8 +362,26 @@ Everything under the `admin` key of the app's config; every knob has a safe defa
 | `admin.secret` | `live.secret`, else a random local key on loopback | the HMAC secret that signs component state |
 | `admin.title` | `Milpa Admin` | the brand in the sidebar and the document title |
 
-Assets (design tokens, bundle, the `milpa/live-web` client runtime and Alpine) are served by the panel itself under
-`{route}/assets/` — no build step, nothing copied into `public/`.
+Assets (design tokens, bundle, the panel's own stylesheet and scripts, the `milpa/live-web` client runtime and
+Alpine) are served by the panel itself under `{route}/assets/` — no build step, nothing copied into `public/`.
+
+### Under a strict Content-Security-Policy
+
+No page of the panel carries inline code: no `<style>`, no executable `<script>`, no `style` or `on*` attribute.
+What changes from page to page travels as data, in `data-*` attributes and `application/json` blocks. The panel
+runs under
+
+```
+default-src 'self'; script-src 'self'; style-src 'self'
+```
+
+with a `milpa/live-web` that ships the CSP build of Alpine (`ClientRuntime::ALPINE_BUILD === 'csp'`). The panel does
+not send the header itself: a section belongs to the guest that declared it, and only the host knows whether all of
+its guests are ready. Send it with `SecurityHeadersMiddleware` of `milpa/web-security`; the migration guide for a
+guest's own components is `docs/CSP-MIGRATION.md` in `milpa/live-web`.
+
+The address of the panel's own files and of the runtime names their content (`?v=…`), because every response is kept
+for a year: an updated panel is a new address, never yesterday's script under today's markup.
 
 ## Settings: what was declared, with its source
 
