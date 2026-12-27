@@ -93,7 +93,9 @@ final class AdminPageTest extends TestCase
             self::assertStringContainsString('storage may be unavailable', $script);
             self::assertStringNotContainsString('milpa.admin.prefs', $script, 'the page says the key, once');
         }
-        self::assertStringContainsString("document.currentScript.getAttribute('data-root')", $prefs);
+        self::assertStringContainsString("document.currentScript || document.querySelector('script[data-admin-prefs=\"delegated\"]')", $prefs, 'its own tag, also when something else loaded the file');
+        self::assertStringContainsString("tag.getAttribute('data-key')", $prefs);
+        self::assertStringContainsString("tag.getAttribute('data-root')", $prefs);
         self::assertStringContainsString("document.addEventListener('change'", $prefs);
         self::assertStringContainsString("setAttribute('data-density'", $prefs);
         self::assertStringContainsString("searchParams.set('lang', code)", $prefs);

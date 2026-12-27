@@ -26,7 +26,7 @@ use Milpa\Live\ValueObjects\ClientAssets;
  * (served by the panel itself, no build step), the declared locale as `lang`.
  *
  * Owns no surface markup — that is the components' — only the document around them: the panel's own
- * stylesheet ({@see self::CSS}: the document painted, a base layer for the raw HTML a section emits, the
+ * stylesheet ({@see PanelAssets::STYLES}: the document painted, a base layer for the raw HTML a section emits, the
  * panel's classes) and the two scripts that keep the viewer's panel preferences: one at the top of `<body>`
  * that applies the stored theme before anything paints, one at the end that stores what the Settings
  * section's `[data-pref]` controls say (`localStorage`, key {@see self::PREFS_KEY}) and applies it — theme

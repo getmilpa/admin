@@ -99,6 +99,7 @@ final class AssetsController
         return new Response(200, [
             'Content-Type' => $contentType,
             'Cache-Control' => 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options' => 'nosniff',
         ], $body);
     }
 

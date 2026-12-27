@@ -79,11 +79,15 @@ final class PanelAssets
      *
      * {@see \Milpa\Admin\Controllers\AssetsController} tells browsers to keep a response for a year without
      * asking again. A page and its code change together, so an updated panel needs addresses nobody has kept.
+     * Each file is read once per process, which also serves the code of the version it started with.
      */
     public static function url(AdminSettings $settings, string $name): string
     {
+        /** @var array<string, string> $marks */
+        static $marks = [];
         $path = self::path($name);
+        $marks[$name] ??= $path !== null && is_file($path) ? '?v=' . substr((string) hash_file('sha256', $path), 0, 12) : '';
 
-        return $settings->assetUrl($name) . ($path === null ? '' : '?v=' . substr((string) hash_file('sha256', $path), 0, 12));
+        return $settings->assetUrl($name) . $marks[$name];
     }
 }

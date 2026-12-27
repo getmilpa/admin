@@ -32,6 +32,7 @@ final class AssetsControllerTest extends TestCase
         self::assertSame(200, $tokens->getStatusCode());
         self::assertSame('text/css; charset=utf-8', $tokens->getHeaderLine('Content-Type'));
         self::assertStringContainsString('immutable', $tokens->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $tokens->getHeaderLine('X-Content-Type-Options'), 'a browser runs a file as what it says it is');
         self::assertStringContainsString('--', (string) $tokens->getBody());
 
         self::assertSame(200, $controller->file('bundle.css')->getStatusCode());

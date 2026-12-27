@@ -86,6 +86,31 @@ final class PanelAssetsTest extends TestCase
         }
     }
 
+    /** A page names a dozen files: reading them all again for each request is work whose answer does not change. */
+    public function testAFileIsHashedOnceForEveryPageOfTheProcess(): void
+    {
+        $settings = new AdminSettings(route: '/panel');
+        PanelAssets::url($settings, PanelAssets::STYLES);
+        $read = self::bytesRead();
+        for ($page = 0; $page < 50; $page++) {
+            PanelAssets::url($settings, PanelAssets::STYLES);
+        }
+
+        self::assertLessThan(filesize((string) PanelAssets::path(PanelAssets::STYLES)), self::bytesRead() - $read);
+        self::assertStringStartsWith('/other/assets/admin.css?v=', PanelAssets::url(new AdminSettings(route: '/other'), PanelAssets::STYLES), 'the route is not part of what is remembered');
+    }
+
+    /** What this process has read from files so far, as the kernel counts it. */
+    private static function bytesRead(): int
+    {
+        $io = is_readable('/proc/self/io') ? (string) file_get_contents('/proc/self/io') : '';
+        if (preg_match('/^rchar: (\d+)/m', $io, $found) !== 1) {
+            self::markTestSkipped('this system does not count what a process reads');
+        }
+
+        return (int) $found[1];
+    }
+
     public function testOnlyWhatThePanelShipsHasAPath(): void
     {
         foreach (['', '.', '../composer.json', 'milpa/bundle.css', 'admin.css/', 'admin.php', 'ADMIN.CSS'] as $name) {

@@ -6,14 +6,17 @@
  * `#` (the `dashboard-sidebar` primitive's, should a subscriber compose with it — the panel's own sidebar links
  * the brand to the route) is pointed at the panel's root first, so it is a panel link like the others.
  *
- * Its own tag says the storage key (`data-key`) and the panel's route (`data-root`).
+ * Its own tag says the storage key (`data-key`) and the panel's route (`data-root`). `currentScript` is null when
+ * something else on the page loads the file, so the tag is also found by its name; without one there is nothing to store by.
  *
  * (c) Rodrigo Vicente - TeamX Agency — https://teamx.agency <hola@teamx.agency>
  * @license Apache-2.0
  */
 (function () {
-  var KEY = document.currentScript.getAttribute('data-key');
-  var ROOT = document.currentScript.getAttribute('data-root');
+  var tag = document.currentScript || document.querySelector('script[data-admin-prefs="delegated"]');
+  if (!tag) { return; }
+  var KEY = tag.getAttribute('data-key');
+  var ROOT = tag.getAttribute('data-root');
 
   function read() {
     try {
