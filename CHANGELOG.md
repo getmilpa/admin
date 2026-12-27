@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [0.41.0](https://github.com/getmilpa/admin/compare/v0.40.2...v0.41.0) (2026-12-27)
+
+
+### Features
+
+* **admin:** serve every panel rule and script as an external versioned asset ([8a4e158](https://github.com/getmilpa/admin/commit/8a4e158e146e3aa08074fee276f7b39e10cd043c))
+* **admin:** serve every rule and script as a file ([cc3d864](https://github.com/getmilpa/admin/commit/cc3d864e495605e5a8a96465d8f6147e166d55b8))
+
+
+### Bug Fixes
+
+* **admin:** find the preference script's tag and hash each file once ([62efded](https://github.com/getmilpa/admin/commit/62efdedb627a4bcbedd98e650dd329b15de2b3ff))
+
 ## [0.40.2](https://github.com/getmilpa/admin/compare/v0.40.1...v0.40.2) (2026-12-26)
 
 
