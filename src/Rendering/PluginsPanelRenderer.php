@@ -71,7 +71,7 @@ final readonly class PluginsPanelRenderer
             . '</tr>';
     }
 
-    /** The GET form remains usable when the browser cannot execute inline scripts. */
+    /** The GET form remains usable when the browser runs no scripts. */
     private function capabilities(mixed $catalogue, bool $installable): string
     {
         if (!\is_array($catalogue)) {
@@ -95,8 +95,6 @@ final readonly class PluginsPanelRenderer
             $this->capabilityTable($data['available'], $data['installed'], $installable),
             $installable ? $this->confirmation() : '',
             '</div>',
-            PluginsPanelScript::filters(),
-            $installable ? PluginsPanelScript::enabler() : '',
         ]));
     }
 

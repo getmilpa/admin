@@ -540,8 +540,8 @@ final class AdminPluginTest extends TestCase
         self::assertSame(5, substr_count($html, '<span class="mui-badge">default</span>'));
         self::assertStringContainsString('●●●</span>local (private storage)</td>', $html);
         self::assertStringContainsString('data-gate="loopback">gate: loopback</span>', $html);
-        self::assertStringContainsString('<script data-admin-prefs="early">', $html);
-        self::assertStringContainsString('<script data-admin-prefs="delegated">', $html);
+        self::assertStringContainsString(' data-admin-prefs="early" ', $html);
+        self::assertStringContainsString(' data-admin-prefs="delegated" ', $html);
     }
 
     public function testTheLanguageQueryOverridesTheLocaleForThatRequestOnlyWhenTheCatalogCarriesIt(): void

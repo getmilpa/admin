@@ -18,7 +18,7 @@ use Milpa\Admin\AdminSettings;
 use Milpa\Admin\Http\CapabilityInstaller;
 use Milpa\Admin\I18n\Catalog;
 use Milpa\Admin\Rendering\PluginsPanelRenderer;
-use Milpa\Admin\Rendering\PluginsPanelScript;
+use Milpa\Admin\View\PanelAssets;
 use Milpa\Live\ValueObjects\StateSnapshot;
 use PHPUnit\Framework\TestCase;
 
@@ -51,11 +51,11 @@ final class CapabilityInstallerTest extends TestCase
      *
      * It was sent in the body, so a second POST looked like a first one and answered 428 with a fresh
      * token — forever. Nobody could see it, because the endpoint answered 404 before this step was
-     * ever reached. Asserted on the shipped source: this package has no JS bundle to load and run.
+     * ever reached. Asserted on the shipped source: this suite has no browser to run it in.
      */
     public function testTheConfirmationTokenIsSentAsAHeaderAndNotInTheBody(): void
     {
-        $source = PluginsPanelScript::enabler();
+        $source = self::script();
 
         self::assertStringContainsString("'Confirm-Token': token", $source);
         self::assertStringContainsString('const body = JSON.stringify({capability})', $source);
@@ -78,9 +78,14 @@ final class CapabilityInstallerTest extends TestCase
         ]));
 
         self::assertStringContainsString('data-endpoint="/custom/admin/capabilities/enable"', $html);
-        self::assertStringContainsString('fetch(labels.endpoint', $html);
-        self::assertStringNotContainsString("fetch('/capabilities/enable'", $html);
-        self::assertStringContainsString('dialog.showModal()', $html);
+        self::assertStringContainsString('fetch(labels.endpoint', self::script());
+        self::assertStringNotContainsString('/capabilities/enable', self::script());
+        self::assertStringContainsString('dialog.showModal()', self::script());
         self::assertStringContainsString('<form method="dialog">', $html);
+    }
+
+    private static function script(): string
+    {
+        return (string) file_get_contents((string) PanelAssets::path(PanelAssets::PANEL));
     }
 }

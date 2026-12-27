@@ -107,9 +107,9 @@ final class LiveControllerTest extends TestCase
         $page = (string) self::admin($container)->section(self::sectionRequest(ViewPlugin::SECTION))->getBody();
 
         self::assertStringNotContainsString('<iframe', $page);
-        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/milpa-live.js"'), 'one local runtime');
-        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/milpa-live-remote.js"'), 'one remote runtime');
-        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/alpine.min.js"'), 'one Alpine');
+        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/milpa-live.js?v='), 'one local runtime');
+        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/milpa-live-remote.js?v='), 'one remote runtime');
+        self::assertSame(1, substr_count($page, 'src="/milpa/admin/assets/alpine.min.js?v='), 'one Alpine');
         self::assertSame(1, substr_count($page, CounterRenderer::SCRIPT), 'the guest\'s module, although two nodes declared it');
         self::assertSame(1, substr_count($page, CounterRenderer::STYLE));
         self::assertSame(1, substr_count($page, 'id="milpa-live-boot"'));
@@ -125,7 +125,7 @@ final class LiveControllerTest extends TestCase
         $plugins = (string) self::admin($container)->section(self::sectionRequest('plugins'))->getBody();
         self::assertStringContainsString('admin-section--admin-plugins', $plugins);
         self::assertStringNotContainsString(CounterRenderer::SCRIPT, $plugins, 'a guest\'s files travel only with the page that mounts it');
-        self::assertSame(1, substr_count($plugins, 'src="/milpa/admin/assets/alpine.min.js"'));
+        self::assertSame(1, substr_count($plugins, 'src="/milpa/admin/assets/alpine.min.js?v='));
     }
 
     /** Even with nothing declared, the panel emits exactly one runtime and its three seed tags. */
@@ -152,7 +152,7 @@ final class LiveControllerTest extends TestCase
         $html = (string) $controller->index(new ServerRequest('GET', '/milpa/admin'))->getBody();
 
         self::assertStringContainsString('No plugin declared an admin section yet', $html);
-        self::assertSame(1, substr_count($html, 'src="/milpa/admin/assets/alpine.min.js"'));
+        self::assertSame(1, substr_count($html, 'src="/milpa/admin/assets/alpine.min.js?v='));
         self::assertSame(1, substr_count($html, 'id="milpa-live-boot"'));
         self::assertStringContainsString('"admin.section":""', $html, 'no section open: the panel still says which gate and which locale');
     }

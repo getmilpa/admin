@@ -246,9 +246,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
             return PanelHtml::notice($this->catalog->tr('house.update.incomparable'));
         }
 
-        $button = '<p><button type="button" class="mui-btn mui-btn--sm admin-fwcheck">'
-            . Html::escape($this->catalog->tr('house.update.check')) . '</button>'
-            . '<span class="admin-fwcheck-said" hidden></span></p>' . $this->frameworkScript('check');
+        $button = $this->frameworkButton('check', 'mui-btn mui-btn--sm', ['working' => 'working', 'failed' => 'failed', 'unreachable' => 'unreachable']);
 
         if (!\is_string($result['latest'] ?? null) || !\is_array($result['rows'] ?? null) || !\is_array($result['summary'] ?? null)) {
             return '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.update.unasked')) . '</p>' . $button;
@@ -277,10 +275,7 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
         $apply = $takeable === 0
             ? '<p class="admin-house__hint">' . Html::escape($this->catalog->tr('house.update.nothing_safe')) . '</p>'
             : '<p>' . Html::escape($this->catalog->tr('house.update.take', (string) $takeable)) . '</p>'
-                . '<p><button type="button" class="mui-btn mui-btn--sm mui-btn--primary admin-fwapply">'
-                . Html::escape($this->catalog->tr('house.update.apply')) . '</button>'
-                . '<span class="admin-fwapply-said" hidden></span></p>'
-                . $this->frameworkScript('apply');
+                . $this->frameworkButton('apply', 'mui-btn mui-btn--sm mui-btn--primary', ['working' => 'applying', 'refused' => 'refused', 'done' => 'applied']);
 
         return $out . PanelHtml::table($this->catalog, ['col.file', 'col.state', 'col.what'], $rows) . $apply;
     }
@@ -441,100 +436,21 @@ final class AdminHtmlRenderer implements ComponentRendererInterface
     }
 
     /**
-     * Bind a framework script to this panel's endpoint and localized status messages.
-     * Both scripts are emitted only beside a button the house can actually serve.
+     * A button for one framework act. `admin-panel.js` posts to the endpoint it carries and says its words.
      *
-     * @param 'check'|'apply' $action
+     * @param 'check'|'apply'       $action
+     * @param array<string, string> $words  what the script calls each word => its catalog key under `house.update`
      */
-    private function frameworkScript(string $action): string
+    private function frameworkButton(string $action, string $class, array $words): string
     {
-        [$script, $labels] = match ($action) {
-            'check' => [self::FRAMEWORK_CHECKER, ['{WORKING}' => 'working', '{FAILED}' => 'failed', '{UNREACHABLE}' => 'unreachable']],
-            'apply' => [self::FRAMEWORK_APPLIER, ['{WORKING}' => 'applying', '{REFUSED}' => 'refused', '{DONE}' => 'applied']],
-            default => throw new \InvalidArgumentException('Unknown framework action.'),
-        };
+        $attrs = ['type' => 'button', 'class' => $class . ' admin-fw' . $action, 'data-endpoint' => $this->settings->route . '/framework/' . $action];
+        foreach ($words as $name => $key) {
+            $attrs['data-' . $name] = $this->catalog->tr('house.update.' . $key);
+        }
 
-        return strtr($script, ['{ENDPOINT}' => Html::escape($this->settings->route . '/framework/' . $action)]
-            + array_map(fn (string $key): string => Html::escape($this->catalog->tr('house.update.' . $key)), $labels));
+        return '<p><button ' . Html::attrs($attrs) . '>' . Html::escape($this->catalog->tr('house.update.' . $action)) . '</button>'
+            . '<span class="admin-fw' . $action . '-said" hidden></span></p>';
     }
-
-    /**
-     * The apply button's script — emitted only where the button is.
-     *
-     * It runs the framework's two-step confirm, the same ceremony the capability enabler runs: the first
-     * POST answers `428` with a token and the second carries it in a header. The token travels as a
-     * HEADER because that is where the operation's ceremony reads it — sent in the body it looks like a
-     * first call and answers 428 forever (greenhouse decisions/0289).
-     */
-    private const string FRAMEWORK_APPLIER = <<<'HTML'
-        <script>
-        (() => {
-          if (window.__milpaFrameworkApply) { return; }
-          window.__milpaFrameworkApply = true;
-          document.addEventListener('click', async (event) => {
-            const button = event.target.closest('.admin-fwapply');
-            if (!button) { return; }
-            const said = button.parentElement.querySelector('.admin-fwapply-said');
-            const say = (text) => { if (said) { said.textContent = ' ' + text; said.hidden = false; } };
-            button.disabled = true;
-            say('{WORKING}');
-            const post = (token) => fetch('{ENDPOINT}', {
-              method: 'POST',
-              headers: token
-                ? { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Confirm-Token': token }
-                : { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-              body: '{}',
-            });
-            try {
-              let response = await post(null);
-              let answer = await response.json();
-              if (answer && answer.confirm_token) {
-                response = await post(answer.confirm_token);
-                answer = await response.json();
-              }
-              if (answer && answer.applied && answer.applied.length) { say('{DONE}'); setTimeout(() => location.reload(), 900); return; }
-              say((answer && (answer.refused || answer.error)) || '{REFUSED}');
-            } catch (failure) {
-              say('{REFUSED}');
-            }
-            button.disabled = false;
-          });
-        })();
-        </script>
-        HTML;
-
-    /**
-     * Asks, then reloads — because the ANSWER is server-rendered.
-     *
-     * It could paint the table itself from the JSON, and that would be a second renderer for one fact:
-     * the reconciliation is computed in PHP from two caches, and a reload shows exactly what any later
-     * visit would show. The only thing this script owns is «I am asking» and «I could not».
-     */
-    private const string FRAMEWORK_CHECKER = <<<'HTML'
-        <script>
-        (() => {
-          if (window.__milpaFrameworkCheck) { return; }
-          window.__milpaFrameworkCheck = true;
-          document.addEventListener('click', async (event) => {
-            const button = event.target.closest('.admin-fwcheck');
-            if (!button) { return; }
-            const said = button.parentElement.querySelector('.admin-fwcheck-said');
-            const say = (text) => { if (said) { said.textContent = ' ' + text; said.hidden = false; } };
-            button.disabled = true;
-            say('{WORKING}');
-            try {
-              const response = await fetch('{ENDPOINT}', { method: 'POST', headers: { 'Accept': 'application/json' } });
-              const answer = await response.json();
-              if (answer && answer.ok) { location.reload(); return; }
-              say(answer && answer.error === 'registry_unreachable' ? '{UNREACHABLE}' : '{FAILED}');
-            } catch (failure) {
-              say('{UNREACHABLE}');
-            }
-            button.disabled = false;
-          });
-        })();
-        </script>
-        HTML;
 
     private function envelope(StateSnapshot $state): string
     {
